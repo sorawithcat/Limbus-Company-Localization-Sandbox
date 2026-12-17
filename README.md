@@ -1,13 +1,45 @@
-# Limbus Localizer — 《边狱公司》Android 免 Root 沙箱汉化启动器
+# Limbus Localizer · 边狱公司安卓汉化启动器
 
-[![Release](https://img.shields.io/github/v/release/KONGT1AO/Limbus-Company-Localization-Sandbox?color=crimson)](https://github.com/KONGT1AO/Limbus-Company-Localization-Sandbox/releases)
-[![Android 12~17 Supported](https://img.shields.io/badge/Android-12%20~%2017-brightgreen.svg)](#下载与快速上手)
+[![Release](https://img.shields.io/github/v/release/sorawithcat/Limbus-Company-Localization-Sandbox?color=crimson)](https://github.com/sorawithcat/Limbus-Company-Localization-Sandbox/releases)
+[![Android 12~17 Supported](https://img.shields.io/badge/Android-12%20~%2017-brightgreen.svg)](#安装)
 [![License](https://img.shields.io/badge/License-GPL--3.0-lightgrey.svg)](LICENSE)
 
-专为 **《边狱公司》（Limbus Company）** Android 端打造的免 Root 沙箱汉化启动器。  
-无需修改正版游戏安装包签名，也无需反复卸载重下十余 GB 数据，即可在独立虚拟容器中体验高还原度中文界面与 Google / Apple 账号直登服务。
+用中文玩安卓版《边狱公司》。不用 Root，也不用改游戏安装包。支持 Google 和 Apple 登录。
 
-## 📱 界面预览
+## 安装
+
+从 [下载页](https://github.com/sorawithcat/Limbus-Company-Localization-Sandbox/releases/latest) 下载 `LimbusLocalizer-v*-arm64-v8a.apk`。适用于 Android 12～17 的 arm64 手机，建议留出 15～20 GB 空间。
+
+**从原项目换过来？** 两个版本的签名不同，不能直接覆盖。先确认账号已绑定，在旧启动器的「工具」里导出资源，再卸载旧启动器。换好后可以导入资源。不要卸载正版游戏。
+
+1. 第一次打开，按手机提示授权。切出去登录时游戏容易被关掉的话，可以允许后台运行。
+2. 点 **一键安装**，启动器会同步游戏，装好汉化和字体。手机上没有正版游戏时，会打开 Google Play。装好游戏后返回即可继续。
+3. 点 **启动游戏**。第一次进游戏要登录、下载资源。下载完再启动一次，就能看到中文。
+
+以后打开只要点 **启动游戏**。
+
+## 自动更新
+
+- **游戏**　在 Google Play 更新正版游戏后，启动器会自动同步。
+- **汉化**　启动前检查所选来源。默认用零协会汉化，两种内置来源都会自动装较新的 MEOWPHISTO 补丁。连不上时继续用已有的汉化。自己导入的包不会自动换成在线版。
+- **启动器**　打开时会从[这个仓库](https://github.com/sorawithcat/Limbus-Company-Localization-Sandbox/releases/latest)检查并下载新版。安装 APK 时需要系统确认。以后更新这个版本直接覆盖安装，别先卸载。
+
+在线更新只留最新一份。自己导入的其他汉化包和手机上的原文件会保留。
+
+## 换汉化包
+
+在「汉化」点「换个来源」，可以选零协会、MEOWPHISTO，或添加公开的 GitHub 仓库。选好后点「一键安装完整包」。
+
+已有 ZIP、7Z 或解压后的文件夹，直接在「本地汉化包」里选就行。也可以把包放进 `Download/LimbusLocalizer`，点「扫描并安装」。第一次扫描需要授权。
+
+## 常见问题
+
+- **切回游戏时要重新加载**　到「设置」允许后台运行，再到系统设置里允许自启动。
+- **战斗时闪退**　打开「设置」里的「画面兼容模式」，重启游戏。如果还会闪退，可以在「工具」里导出日志，反馈时附上机型和系统版本。
+- **换手机不想重下资源**　在旧手机打开「工具」，点「导出资源」。把 ZIP 传到新手机，再点「导入资源」。导出和导入时会关闭游戏。
+
+<details>
+<summary>旧版界面截图</summary>
 
 <p align="center">
   <img src="assets/screenshots/01-launch.jpg" width="30%" alt="01 启动台">
@@ -17,78 +49,22 @@
   <img src="assets/screenshots/03-maintenance.jpg" width="30%" alt="03 维护终端">
 </p>
 
----
+</details>
 
-## 📦 下载与快速上手
+## 致谢
 
-- **适用设备**：Android 12 ～ Android 17，主流 64 位（`arm64-v8a`）手机，建议预留 **15～20 GB** 以上可用存储空间
-- **下载地址**：前往 [**Releases 页面**](https://github.com/KONGT1AO/Limbus-Company-Localization-Sandbox/releases) 下载最新 `LimbusLocalizer-v*-arm64-v8a.apk`
+本项目从 [KONGT1AO 的启动器](https://github.com/KONGT1AO/Limbus-Company-Localization-Sandbox) 分支而来，基于 [BBBEANNN/limbusZhCN](https://github.com/BBBEANNN/limbusZhCN)（GPL-3.0）开发。感谢以下开源项目。
 
-### 初次使用四步流程
-1. **准备正版与启动器**：先在手机中安装官方正版《边狱公司》，再安装本启动器 APK（同步后**请保留宿主机正版 APP 不要卸载**；后续遇到商店大版本更新时，更新正版 APP 后进入启动器 **「03 维护」** 点击 **「手动重新同步宿主机游戏 APK」** 即可）。
-2. **放行系统权限**：打开启动器，在 **「01 启程」** 页点击 **「一键允许后台运行」** 放行省电限制（防止登录跳转或切后台时被系统回收）；若需使用公共热投递目录，可在 **「02 汉化」** 页点击 **「授权访问公共热投递目录」** 开启所有文件访问权限。
-3. **导入或拉取中文汉化包**：在 **「02 汉化」** 页支持以下任一方式：
-   - 在 **「在线汉化源」** 中选择内置源（默认 **「零协会汉化」**，同时内置 **「MEOWPHISTO」**，也可添加自定义公开 GitHub Releases 源）一键下载并更新；游戏每周更新后，还可在 **「增量汉化更新」** 专区一键叠加最新增量补丁；
-   - 点击 **「导入 .zip / .7z」** 或 **「导入文件夹」** 直接导入本地全量包或增量补丁；
-   - 将汉化包放入手机公共目录 `Download/LimbusLocalizer` 后，点击 **「扫描热投递专区并对齐」** 一键读取。
-4. **启动游戏**：回到 **「01 启程」** 页，点击 **「进入《边狱公司》」**，完成首次环境校验、账号登录与资源下载后即可开始游玩（若首次导入时游戏尚未下载过热更资源，进游戏下载完资源后重启一次即可挂载中文）。
-
-> [!IMPORTANT]
-> **更新启动器请直接下载新版 APK 覆盖安装，千万不要先卸载旧版！**  
-> 本应用所有版本均保持统一包名（`io.limbuspe.box`）与签名证书，覆盖安装后会完整保留沙箱内已下载的十几 GB 游戏资源与账号登录状态；也可直接在启动器右上角设置页检查更新并一键下载安装。
-
----
-
-## 🌟 主要特点
-
-- **纯净免改包更安全**：不篡改官方正版 APK 二进制文件与原厂签名，全部汉化注入均在独立隔离容器内完成，专注纯粹中文游玩体验。
-- **多汉化源管理与每周增量更新**：
-  - 在 **「02 汉化」** 页集中管理在线汉化源，内置「零协会汉化」与「MEOWPHISTO」，支持添加、编辑自定义 GitHub Releases 汉化源；
-  - 每周游戏资源更新后会第一时间推送增量汉化包，可在 **「增量汉化更新」** 专区直接查看更新说明并一键原地叠加（仅替换变动文本，保留底包字体与未变动文件），且完全不影响后续自用全量汉化包的正常更新；
-  - 支持任意符合官方自定义本地化接口规范的 `.zip` / `.7z` 压缩包与目录结构，支持通过 **「📑 切换 / 管理汉化包」** 实现多包共存切换与清理，并提供公共目录 `Download/LimbusLocalizer` 自动对齐扫描。
-- **周四热更新无忧**：采用纯净游戏本体层与汉化叠加层分离架构，每周例行更新写入游戏层后，汉化索引仍自动匹配生效，无需每次重新手动打补丁。
-- **高还原度中文渲染与内置双字重字库**：
-  - 内置 **更纱黑体（Sarasa）Bold / Regular** 双字重兜底字库，即便导入不含 `.ttf` 字体文件的小体积汉化包也能保持清晰粗体不缺字，战斗超长技能横幅与人格卡标题均完整居中排版；
-  - 完整还原 **第 6 章 / 第 10 章** 等剧情中带富文本标签、彩色渐变与逐字打字机特效的特殊台词演出；
-  - 镜牢随机事件判定、选项效果与 E.G.O 饰品获取名称完整汉化呈现，UI 贴图与文字层级清晰准确。
-- **支持 Google 与 Apple 账号直登**：内置 microG 与基础验证支持环境及 Apple OAuth 授权支持，可在容器内直接登录与 Steam 端互通的账号，方便手机随时清体力、下镜牢。
-- **换机资源迁移、自更新与个性化设置**：
-  - 在 **「03 维护 → 资源迁移」** 支持 **「迁出资源 ZIP / 迁入资源 ZIP」**，换新手机或备份重装时无需重新下载十余 GB 游戏热更资源（并自动剔除设备绑定缓存避免冲突）；
-  - 在右上角 **终端设置** 支持直连 GitHub Releases 检查软件更新、独立横屏方向锁定（**「锁定反向横屏 (推荐)」** 避免音量键误触）以及多款主题桌面图标切换。
-
----
-
-## ❓ 常见问题
-
-- **Q：更新启动器或游戏大版本时，需要重新下载十几 GB 游戏资源吗？**  
-  不需要。更新启动器时**直接覆盖安装**即可继承全部容器数据；商店推出新大版本 APK 时，只需更新手机原版《边狱公司》，再进启动器 **「03 维护」** 点一下 **「手动重新同步宿主机游戏 APK」** 即可。
-- **Q：叠加了增量汉化补丁后，以后自己常用的全量汉化包更新了会有冲突吗？**  
-  不会。增量补丁只原地叠加有变动的文本文件；待平时自用的汉化包发布新版后，直接在线更新或本地导入全量包即可完整覆盖，完全不受影响。
-- **Q：如何把已经下载好十几 GB 资源的容器迁移到新手机？**  
-  在旧手机启动器的 **「03 维护 → 资源迁移」** 点击 **「迁出资源 ZIP」** 导出资源备份包，传到新手机后在启动器同位置点击 **「迁入资源 ZIP」** 即可恢复，无需重下热更数据。
-- **Q：为什么把汉化包放进了 `Download/LimbusLocalizer`，列表里却没有显示？**  
-  在 Android 11 及以上系统覆盖/重装后，需先在 **「02 汉化」** 页点击 **「授权访问公共热投递目录」** 授予「所有文件访问权限」，返回后再次扫描即可立刻识别。
-- **Q：遇到文字异常、闪退或黑屏怎么反馈？**  
-  请在启动器 **「03 维护 → 诊断与支持」** 点击 **「导出运行诊断包（ZIP）」**（程序已自动过滤账号凭据等隐私数据），连同机型系统信息与问题截图一并提交至 GitHub Issues。
-
----
-
-## 🙏 致谢与上游声明
-
-本项目早期工程架构基于开源项目 [**BBBEANNN/limbusZhCN**](https://github.com/BBBEANNN/limbusZhCN)（GPL-3.0）分叉演进，并在其基础上独立完成了 **Android 17（API 37）全链路兼容、IL2CPP 动态彩色打字机与双字重字库管线重构、独立反向横屏锁定、公共热投递多包管理及全新黑红工业风三段式 UI 重构**。
-
-同时由衷感谢以下开源项目为本项目提供底层基础支持：
-- [**ServenScorpion/VirtualApp**](https://github.com/ServenScorpion/VirtualApp)：免 Root 虚拟沙箱容器运行时；
-- [**microG GmsCore**](https://github.com/microg/GmsCore)：容器内 Google 服务与账号直登支持；
-- [**Sarasa Gothic（更纱黑体）**](https://github.com/be5invis/Sarasa-Gothic)：内置双字重中文字体兜底字库（SIL OFL 1.1）。
+- [**ServenScorpion/VirtualApp**](https://github.com/ServenScorpion/VirtualApp) 提供免 Root 的游戏运行环境。
+- [**microG GmsCore**](https://github.com/microg/GmsCore) 提供 Google 登录支持。
+- [**Sarasa Gothic（更纱黑体）**](https://github.com/be5invis/Sarasa-Gothic) 提供内置中文字体（SIL OFL 1.1）。
 
 更多许可证及组件声明详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 ---
 
-## ⚠️ 免责声明 (Disclaimer)
+## 声明
 
-1. 本项目为社区开源技术探索项目，**非** Project Moon 官方产品，与官方无任何隶属、合作或授权关系。
-2. 《边狱公司》（Limbus Company）游戏本体及其美术、音乐、文本等相关权利均归 **Project Moon** 所有；配套使用的中文汉化文本版权归对应汉化翻译团队所有。
-3. 本仓库仅提供免 Root 沙箱启动器工具，不包含或分发任何第三方汉化文本包与游戏正版安装包；请勿将使用第三方汉化工具的游戏截图提交至官方客服或官方社区渠道。
-4. 请使用者知悉第三方沙箱工具的潜在不确定性并自行承担使用风险。
+本项目由玩家开发，未获得 Project Moon 官方授权，与官方没有隶属或合作关系。游戏和相关美术、音乐、文本的权利归 Project Moon 所有。汉化文本版权归各翻译团队所有。
+
+本仓库只提供启动器，不分发汉化包和正版游戏安装包。请勿把使用汉化工具的游戏截图发给官方客服或官方社区。使用第三方沙箱工具有风险，请自行承担。

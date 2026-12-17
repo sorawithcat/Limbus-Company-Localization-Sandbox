@@ -288,8 +288,7 @@ class LimbusZhCNApplication : Application() {
                 NotificationChannelCompat.DAEMON_ID
             ).apply {
                 setSmallIcon(preset.iconRes)
-                setContentTitle("边狱公司后台运行")
-                setContentText("正在维护容器和游戏运行环境")
+                setContentTitle("边狱公司正在后台运行")
                 setContentIntent(contentIntent)
                 setOngoing(true)
                 setCategory(Notification.CATEGORY_SERVICE)

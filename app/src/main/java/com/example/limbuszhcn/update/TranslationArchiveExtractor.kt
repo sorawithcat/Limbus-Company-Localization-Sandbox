@@ -156,6 +156,7 @@ class TranslationArchiveExtractor(
             tempDir.moveTo(finalDir)
 
             return ExtractionResult(
+                archive = request.archive,
                 outputDirectory = finalDir,
                 manifest = manifest
             )
@@ -348,7 +349,8 @@ data class ExtractionLimits(
 
 data class ExtractionResult(
     val outputDirectory: Path,
-    val manifest: PatchManifest
+    val manifest: PatchManifest,
+    val archive: Path? = null
 )
 
 data class PatchManifest(

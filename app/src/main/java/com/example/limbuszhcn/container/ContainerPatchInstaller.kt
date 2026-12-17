@@ -4,6 +4,7 @@ import com.example.limbuszhcn.gamefs.GameStorage
 import com.example.limbuszhcn.gamefs.GameStorageInstaller
 import com.example.limbuszhcn.gamefs.PatchInstallSummary
 import com.example.limbuszhcn.gamefs.PatchUninstallSummary
+import com.example.limbuszhcn.update.ExtractionResult
 import com.example.limbuszhcn.update.InstallGitHubReleaseRequest
 import com.example.limbuszhcn.update.PatchManifest
 import com.example.limbuszhcn.update.TranslationUpdateManager
@@ -42,19 +43,71 @@ class ContainerPatchInstaller(
      */
     fun installFromGitHub(
         releaseUrl: String,
-        installedVersion: Long? = null,
-        downloadDirectory: Path = cacheRoot.resolve("downloads")
+        installedVersion: Long? = null
     ): PatchInstallSummary {
         val result = TranslationUpdateManager().installFromGitHub(
             InstallGitHubReleaseRequest(
                 releaseUrl = releaseUrl,
-                downloadCacheRoot = downloadDirectory,
+                downloadCacheRoot = cacheRoot.resolve("downloads"),
                 patchCacheRoot = cacheRoot.resolve("patch-cache"),
                 installedVersion = installedVersion
             )
         )
-        pinActivePatch(result.manifest.requestedVersion)
-        return activateRedirect(result.outputDirectory, result.manifest)
+        return installOnlineUpdate(result, requireNotNull(result.archive), releaseUrl)
+    }
+
+    internal fun installOnlineUpdate(result: ExtractionResult, archive: Path, sourceUrl: String? = null): PatchInstallSummary {
+        val marker = result.outputDirectory.resolve(ONLINE_MARKER).toFile()
+        if (sourceUrl != null) marker.writeText(sourceUrl) else marker.createNewFile()
+        val summary = activateRedirect(result.outputDirectory, result.manifest)
+        pruneOnlineUpdates(result.outputDirectory, archive)
+        return summary
+    }
+
+    internal fun cleanupStaleUpdates() {
+        pruneOnlineUpdates()
+        TranslationIndexStore(indexRoot()).pruneOldVersions()
+    }
+
+    // 旧版的全量、增量归档分开存放。只清理应用私有缓存，保留用户独立导入的包。
+    private fun pruneOnlineUpdates(current: Path? = latestPatchDirectory(), archive: Path? = null) {
+        val packs = cacheRoot.resolve("patch-cache").toFile().listFiles().orEmpty().filter { dir ->
+            dir.isDirectory && dir.resolve("manifest.json").isFile &&
+                !dir.resolve(BASELINE_DIR).exists() && isOnlinePack(dir)
+        }
+        val keepPack = packs.find { it.toPath() == current } ?: packs.maxByOrNull { it.lastModified() }
+        packs.filter { it != keepPack }.forEach { it.deleteRecursively() }
+
+        val downloads = listOf("downloads", "online-downloads", "incremental-downloads").flatMap { name ->
+            cacheRoot.resolve(name).toFile().listFiles().orEmpty().filter { it.isFile }
+        }
+        val keepArchive = archive?.toFile() ?: downloads
+            .filter { it.extension.equals("zip", true) || it.extension.equals("7z", true) }
+            .maxByOrNull { it.lastModified() }
+        downloads.filter { it != keepArchive }.forEach { it.delete() }
+    }
+
+    internal fun onlineSourceUrl(): String? {
+        val dir = latestPatchDirectory()?.toFile() ?: return null
+        if (!isOnlinePack(dir)) return null
+        val marker = dir.resolve(ONLINE_MARKER)
+        return if (marker.isFile) marker.readText() else ""
+    }
+
+    internal fun canReplaceWithOnlinePack(version: String): Boolean {
+        val dir = cacheRoot.resolve("patch-cache").resolve(version).toFile()
+        return !dir.exists() || isOnlinePack(dir)
+    }
+
+    private fun isOnlinePack(dir: File): Boolean {
+        val meta = dir.resolve(LOCAL_PACK_META_FILE)
+        if (dir.resolve(ONLINE_MARKER).isFile || !meta.isFile) return true
+        val source = runCatching {
+            val props = java.util.Properties()
+            meta.inputStream().use(props::load)
+            props.getProperty("sourceLabel").orEmpty()
+        }.getOrNull() ?: return false
+        return source.endsWith(" 全量包") || source.startsWith("MEOWPHISTO 增量补丁 (")
     }
 
     /**
@@ -206,7 +259,6 @@ class ContainerPatchInstaller(
                 )
             }
             patchDirectory.resolve(ACTIVE_MARKER_FILE).writeText("runtime-index-jp-ui\n", Charsets.UTF_8)
-            pinActivePatch(manifest.requestedVersion)
         } else if (!resourcesReady) {
             runCatching {
                 android.util.Log.w(
@@ -225,6 +277,8 @@ class ContainerPatchInstaller(
                 )
             }
         }
+        // 首次游戏资源尚未就绪时也要锁定新包，下次启动才能继续编译。
+        pinActivePatch(manifest.requestedVersion)
         return PatchInstallSummary(
             version = manifest.requestedVersion,
             writtenFiles = activeFiles,
@@ -551,9 +605,7 @@ class ContainerPatchInstaller(
      * 锁定指定版本为当前用户主动选定的生效补丁。
      */
     fun pinActivePatch(version: String) {
-        runCatching {
-            cacheRoot.resolve(PINNED_PATCH_FILE).writeText(version.trim(), Charsets.UTF_8)
-        }
+        cacheRoot.resolve(PINNED_PATCH_FILE).writeText(version.trim(), Charsets.UTF_8)
     }
 
     /**
@@ -577,7 +629,6 @@ class ContainerPatchInstaller(
         val manifestFile = patchDirectory.resolve("manifest.json")
         require(manifestFile.isRegularFile()) { "汉化包缺少 manifest.json: $manifestFile" }
         val manifest = PatchManifest.fromJson(manifestFile.readText(Charsets.UTF_8))
-        pinActivePatch(manifest.requestedVersion)
         return activateRedirect(patchDirectory, manifest, auditDirectory)
     }
 
@@ -707,6 +758,7 @@ class ContainerPatchInstaller(
         Base64.getUrlEncoder().withoutPadding().encodeToString(toByteArray(Charsets.UTF_8))
 
     companion object {
+        private const val ONLINE_MARKER = ".online-update"
         private const val BASELINE_DIR = "baseline"
         private const val ACTIVE_REDIRECT_FILE = "active-redirects.tsv"
         private const val PENDING_REDIRECT_FILE = "pending-redirects.tsv"

@@ -6,7 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
 private val LimbusDarkColorScheme = darkColorScheme(
-    primary = LimbusRed,
+    primary = Color(0xFFFFA39C),
     onPrimary = LimbusInk,
     primaryContainer = Color(0xFF43151A),
     onPrimaryContainer = Color(0xFFFFD9D8),
@@ -22,7 +22,8 @@ private val LimbusDarkColorScheme = darkColorScheme(
     onSurface = Color(0xFFF0E7DD),
     surfaceVariant = Color(0xFF29242B),
     onSurfaceVariant = Color(0xFFCFC4C1),
-    outline = Color(0xFF5B5055)
+    outline = Color(0xFF806F74),
+    outlineVariant = Color(0xFF3F363C)
 )
 
 @Composable

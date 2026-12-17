@@ -31,13 +31,13 @@ internal class TranslationUpdateManager(
      * @param request Releases 地址、缓存目录和可选的本地版本信息。
      * @return 已验证归档的解压结果和补丁清单。
      */
-    fun installFromGitHub(request: InstallGitHubReleaseRequest): ExtractionResult {
+    fun installFromGitHub(
+        request: InstallGitHubReleaseRequest,
+        release: GitHubTranslationRelease = GitHubTranslationReleaseClient(request.releaseUrl, transport).fetchRelease()
+    ): ExtractionResult {
         request.downloadCacheRoot.createDirectories()
         request.patchCacheRoot.createDirectories()
 
-        val releaseClient = GitHubTranslationReleaseClient(request.releaseUrl, transport)
-        logInfo("Fetching GitHub translation release url=${request.releaseUrl}")
-        val release = releaseClient.fetchRelease()
         if (request.installedVersion != null && release.version <= request.installedVersion) {
             throw NoTranslationUpdateException(
                 "No newer translation package: remote=${release.version}, installed=${request.installedVersion}"
@@ -282,10 +282,7 @@ internal class TranslationPackageDownloader(
                     }
                 }
 
-                if (finalFile.exists()) {
-                    finalFile.deleteIfExists()
-                }
-                tempFile.moveTo(finalFile)
+                tempFile.moveTo(finalFile, overwrite = true)
                 return DownloadResult(finalFile, fromCache = false)
             } catch (error: Exception) {
                 lastError = error

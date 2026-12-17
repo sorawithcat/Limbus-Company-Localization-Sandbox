@@ -6,12 +6,9 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-val localSigningPropertiesFile = rootProject.file("signing/keystore.properties")
-val localSigningProperties = Properties().apply {
-    if (localSigningPropertiesFile.isFile) {
-        localSigningPropertiesFile.inputStream().use { load(it) }
-    }
-}
+val debugKey = rootProject.file("signing/keystore.properties")
+val releaseKey = File(System.getProperty("user.home"), ".android/limbus-localizer-sorawithcat/keystore.properties")
+
 android {
     namespace = "com.example.limbuszhcn"
     compileSdk = 35
@@ -20,8 +17,8 @@ android {
         applicationId = "io.limbuspe.box"
         minSdk = 26
         targetSdk = 35
-        versionCode = 321
-        versionName = "1.1.1"
+        versionCode = 322
+        versionName = "1.1.2"
 
         ndk {
             abiFilters += "arm64-v8a"
@@ -31,14 +28,14 @@ android {
     }
 
     signingConfigs {
-        if (localSigningPropertiesFile.isFile) {
-            create("localDebug") {
-                storeFile = localSigningPropertiesFile.parentFile.resolve(
-                    localSigningProperties.getProperty("storeFile")
-                )
-                storePassword = localSigningProperties.getProperty("storePassword")
-                keyAlias = localSigningProperties.getProperty("keyAlias")
-                keyPassword = localSigningProperties.getProperty("keyPassword")
+        for ((name, config) in mapOf("localDebug" to debugKey, "localRelease" to releaseKey)) {
+            if (!config.isFile) continue
+            val key = Properties().apply { config.inputStream().use { load(it) } }
+            create(name) {
+                storeFile = config.parentFile.resolve(key.getProperty("storeFile"))
+                storePassword = key.getProperty("storePassword")
+                keyAlias = key.getProperty("keyAlias")
+                keyPassword = key.getProperty("keyPassword")
             }
         }
     }
@@ -49,6 +46,7 @@ android {
             signingConfigs.findByName("localDebug")?.let { signingConfig = it }
         }
         release {
+            signingConfigs.findByName("localRelease")?.let { signingConfig = it }
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

@@ -32,7 +32,7 @@ internal data class LauncherUpdateRelease(
     /** 面向界面展示的友好版本标签。 */
     val displayLabel: String
         get() = if (versionCodeHint != null) {
-            "v$versionName (build $versionCodeHint)"
+            "v$versionName（$versionCodeHint）"
         } else {
             "v$versionName"
         }
@@ -42,7 +42,7 @@ internal data class LauncherUpdateRelease(
  * 约束启动器应用内更新的官方仓库边界、版本比较与安全重定向规则（纯 JVM 可单测）。
  */
 internal object LauncherSelfUpdatePolicy {
-    const val REPO_OWNER = "KONGT1AO"
+    const val REPO_OWNER = "sorawithcat"
     const val REPO_NAME = "Limbus-Company-Localization-Sandbox"
     const val RELEASE_API_URL = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases/latest"
     const val RELEASE_LATEST_PAGE_URL = "https://github.com/$REPO_OWNER/$REPO_NAME/releases/latest"

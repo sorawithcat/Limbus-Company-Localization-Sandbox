@@ -67,21 +67,27 @@ internal class LauncherSelfUpdateManager(
         preferences.edit().putLong(KEY_LAST_AUTO_CHECK_MS, nowMs).apply()
     }
 
-    /** 清理已安装或过期的临时缓存安装包，避免占用存储。 */
+    @Synchronized
     fun cleanupStaleUpdates(currentVersionCode: Long) {
         val dir = File(context.cacheDir, CACHE_DIR_NAME)
-        if (!dir.isDirectory) return
-        dir.listFiles()?.forEach { file ->
-            if (file.name.endsWith(".part")) {
-                file.delete()
-                return@forEach
+        val newest = dir.listFiles().orEmpty()
+            .filter { it.isFile && it.extension.equals("apk", ignoreCase = true) }
+            .mapNotNull { file ->
+                val archive = readArchiveInfo(file) ?: return@mapNotNull null
+                val code = extractVersionCode(archive)
+                if (archive.packageName != context.packageName || code <= currentVersionCode) return@mapNotNull null
+                file to code
             }
-            if (file.name.endsWith(".apk", ignoreCase = true)) {
-                val archive = readArchiveInfo(file)
-                val archiveCode = archive?.let(::extractVersionCode) ?: -1L
-                if (archive == null || archive.packageName != context.packageName || archiveCode <= currentVersionCode) {
-                    file.delete()
-                }
+            .maxWithOrNull(compareBy({ it.second }, { it.first.lastModified() }))?.first
+        retainOnlyApk(dir, newest)
+    }
+
+    private fun retainOnlyApk(dir: File, keep: File?) {
+        dir.listFiles()?.forEach { file ->
+            if (file != keep && file.isFile &&
+                (file.extension.equals("apk", ignoreCase = true) || file.name.endsWith(".part"))
+            ) {
+                file.delete()
             }
         }
     }
@@ -140,6 +146,7 @@ internal class LauncherSelfUpdateManager(
     /**
      * 应用内流式下载安装包并执行四重校验（大小、SHA-256、包名与版本号、同签名证书一致）。
      */
+    @Synchronized
     fun downloadAndVerify(
         release: LauncherUpdateRelease,
         currentVersionCode: Long,
@@ -154,9 +161,9 @@ internal class LauncherSelfUpdateManager(
                 finalFile
             }.getOrNull()
             if (reused != null) {
+                retainOnlyApk(dir, reused)
                 return reused
             }
-            finalFile.delete()
         }
 
         val partFile = File(dir, "${release.assetName}.part")
@@ -220,17 +227,9 @@ internal class LauncherSelfUpdateManager(
 
             verifyApkPackageAndSignature(partFile, currentVersionCode)
 
-            // 清理其它旧缓存 APK 并原子落盘
-            dir.listFiles()?.forEach { existing ->
-                if (existing != partFile && existing.name.endsWith(".apk", ignoreCase = true)) {
-                    existing.delete()
-                }
-            }
-            if (finalFile.exists()) finalFile.delete()
-            if (!partFile.renameTo(finalFile)) {
-                partFile.copyTo(finalFile, overwrite = true)
-                partFile.delete()
-            }
+            if (cancelled.get()) throw CancelledDownloadException()
+            if (!partFile.renameTo(finalFile)) throw IOException("无法保存已校验的安装包")
+            retainOnlyApk(dir, finalFile)
             PersistentDiagnosticLog.info(
                 TAG,
                 "Verified launcher update apk=${finalFile.name} size=$downloaded sha256=$actualSha"

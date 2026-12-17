@@ -13,8 +13,8 @@ class LauncherSelfUpdatePolicyTest {
     private fun sampleApiJson(
         tag: String = "v1.0.11",
         assetName: String = "LimbusLocalizer-v1.0.11-arm64-v8a.apk",
-        assetUrl: String = "https://github.com/KONGT1AO/Limbus-Company-Localization-Sandbox/releases/download/v1.0.11/LimbusLocalizer-v1.0.11-arm64-v8a.apk",
-        htmlUrl: String = "https://github.com/KONGT1AO/Limbus-Company-Localization-Sandbox/releases/tag/v1.0.11",
+        assetUrl: String = "https://github.com/sorawithcat/Limbus-Company-Localization-Sandbox/releases/download/v1.0.11/LimbusLocalizer-v1.0.11-arm64-v8a.apk",
+        htmlUrl: String = "https://github.com/sorawithcat/Limbus-Company-Localization-Sandbox/releases/tag/v1.0.11",
         size: Long = 141_083_139L,
         draft: Boolean = false,
         prerelease: Boolean = false,
@@ -71,7 +71,7 @@ class LauncherSelfUpdatePolicyTest {
         LauncherSelfUpdatePolicy.parseApiRelease(
             sampleApiJson(
                 assetName = "OtherApp-v1.0.11.apk",
-                assetUrl = "https://github.com/KONGT1AO/Limbus-Company-Localization-Sandbox/releases/download/v1.0.11/OtherApp-v1.0.11.apk"
+                assetUrl = "https://github.com/sorawithcat/Limbus-Company-Localization-Sandbox/releases/download/v1.0.11/OtherApp-v1.0.11.apk"
             )
         )
     }
@@ -88,8 +88,8 @@ class LauncherSelfUpdatePolicyTest {
             sampleApiJson(
                 tag = "v1.0.10",
                 assetName = "LimbusLocalizer-v1.0.10-arm64-v8a.apk",
-                assetUrl = "https://github.com/KONGT1AO/Limbus-Company-Localization-Sandbox/releases/download/v1.0.10/LimbusLocalizer-v1.0.10-arm64-v8a.apk",
-                htmlUrl = "https://github.com/KONGT1AO/Limbus-Company-Localization-Sandbox/releases/tag/v1.0.10",
+                assetUrl = "https://github.com/sorawithcat/Limbus-Company-Localization-Sandbox/releases/download/v1.0.10/LimbusLocalizer-v1.0.10-arm64-v8a.apk",
+                htmlUrl = "https://github.com/sorawithcat/Limbus-Company-Localization-Sandbox/releases/tag/v1.0.10",
                 body = "补充热修 build 278"
             )
         )
@@ -107,8 +107,8 @@ class LauncherSelfUpdatePolicyTest {
             sampleApiJson(
                 tag = "v1.0.12",
                 assetName = "LimbusLocalizer-v1.0.12-arm64-v8a.apk",
-                assetUrl = "https://github.com/KONGT1AO/Limbus-Company-Localization-Sandbox/releases/download/v1.0.12/LimbusLocalizer-v1.0.12-arm64-v8a.apk",
-                htmlUrl = "https://github.com/KONGT1AO/Limbus-Company-Localization-Sandbox/releases/tag/v1.0.12",
+                assetUrl = "https://github.com/sorawithcat/Limbus-Company-Localization-Sandbox/releases/download/v1.0.12/LimbusLocalizer-v1.0.12-arm64-v8a.apk",
+                htmlUrl = "https://github.com/sorawithcat/Limbus-Company-Localization-Sandbox/releases/tag/v1.0.12",
                 body = "versionCode = 279"
             )
         )
@@ -118,12 +118,12 @@ class LauncherSelfUpdatePolicyTest {
     @Test
     fun parseReleasePageFallback_parsesExpandedAssetsHtml() {
         val tag = LauncherSelfUpdatePolicy.extractTagFromReleaseUrl(
-            "https://github.com/KONGT1AO/Limbus-Company-Localization-Sandbox/releases/tag/v1.0.11"
+            "https://github.com/sorawithcat/Limbus-Company-Localization-Sandbox/releases/tag/v1.0.11"
         )
         assertEquals("v1.0.11", tag)
         val html = """<p>build 278 · SHA-256: $sampleSha</p>"""
         val assetsHtml = """
-            <a href="/KONGT1AO/Limbus-Company-Localization-Sandbox/releases/download/v1.0.11/LimbusLocalizer-v1.0.11-arm64-v8a.apk">APK</a>
+            <a href="/sorawithcat/Limbus-Company-Localization-Sandbox/releases/download/v1.0.11/LimbusLocalizer-v1.0.11-arm64-v8a.apk">APK</a>
         """.trimIndent()
         val release = LauncherSelfUpdatePolicy.parseReleasePageFallback(tag, html, assetsHtml)
         assertEquals("1.0.11", release.versionName)
@@ -134,7 +134,7 @@ class LauncherSelfUpdatePolicyTest {
 
     @Test
     fun redirectWhitelist_allowsOfficialAssetCdnAndBlocksExternalHosts() {
-        val original = "https://github.com/KONGT1AO/Limbus-Company-Localization-Sandbox/releases/download/v1.0.11/LimbusLocalizer-v1.0.11-arm64-v8a.apk"
+        val original = "https://github.com/sorawithcat/Limbus-Company-Localization-Sandbox/releases/download/v1.0.11/LimbusLocalizer-v1.0.11-arm64-v8a.apk"
         assertTrue(
             LauncherSelfUpdatePolicy.allowsAssetRedirect(
                 original,
@@ -150,7 +150,7 @@ class LauncherSelfUpdatePolicyTest {
         assertTrue(
             LauncherSelfUpdatePolicy.allowsReleasePageRedirect(
                 LauncherSelfUpdatePolicy.RELEASE_LATEST_PAGE_URL,
-                "https://github.com/KONGT1AO/Limbus-Company-Localization-Sandbox/releases/tag/v1.0.11"
+                "https://github.com/sorawithcat/Limbus-Company-Localization-Sandbox/releases/tag/v1.0.11"
             )
         )
         assertFalse(

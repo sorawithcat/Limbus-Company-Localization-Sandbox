@@ -37,11 +37,11 @@ import kotlin.io.path.outputStream
  * 兼容 `.zip`、`.7z`、文件夹导入以及公共热投递目录 `/storage/emulated/0/Download/LimbusLocalizer`。
  */
 class GeminiLangPackImporter(
-    private val cacheRoot: Path
+    private val cacheRoot: Path,
+    private val installMissingBase: (() -> Path)? = null
 ) {
     private val patchCacheRoot: Path = cacheRoot.resolve("patch-cache")
     private val runtimeFontDir: Path = cacheRoot.resolve("runtime-font")
-    private val stagingRoot: Path = cacheRoot.resolve("local-import-staging")
 
     data class LocalImportResult(
         val extraction: ExtractionResult,
@@ -95,10 +95,8 @@ class GeminiLangPackImporter(
             runCatching {
                 readme.writeText(
                     buildString {
-                        appendLine("【Limbus PE 中文汉化包自动热投递专区】")
-                        appendLine("1. 将任意符合规范的中文汉化压缩包（.zip / .7z）放入本目录，或解压后的汉化文件夹放入本目录；")
-                        appendLine("2. 在「边狱公司启动器」主界面的汉化卡片中，可点击「切换汉化包」自由选择要生效的汉化版本；")
-                        appendLine("3. 软件内在线下载的汉化包也会默认下载到本目录。")
+                        appendLine("把汉化包（ZIP、7Z 或解压后的文件夹）放在这里。")
+                        appendLine("启动游戏时会自动安装。要自己选，打开「汉化」里的「管理汉化包」。")
                     },
                     Charsets.UTF_8
                 )
@@ -169,10 +167,10 @@ class GeminiLangPackImporter(
         if (custom.isRegularFile()) {
             val sizeMb = Files.size(custom).toDouble() / (1024.0 * 1024.0)
             if (sizeMb > 0.1) {
-                return String.format(Locale.US, "Context 主字体已就绪 (%.1f MB)", sizeMb)
+                return "自定义字体"
             }
         }
-        return "内置 Sarasa Bold/Regular 双字重已就绪"
+        return "内置字体"
     }
 
     /**
@@ -205,11 +203,12 @@ class GeminiLangPackImporter(
         archiveFile: File,
         originalNameHint: String = archiveFile.name,
         sourceLabel: String = "本地压缩包导入",
-        allowIncrementalAutoMerge: Boolean = true
+        allowIncrementalAutoMerge: Boolean = true,
+        fallbackVersion: String? = null
     ): LocalImportResult {
         require(archiveFile.isFile) { "压缩包不存在: ${archiveFile.absolutePath}" }
         val archiveSha256 = sha256(archiveFile.toPath())
-        resetDirectory(stagingRoot)
+        val stagingRoot = Files.createTempDirectory(cacheRoot.createDirectories(), "local-import-")
         try {
             if (isSevenZArchive(archiveFile, originalNameHint)) {
                 extractSevenZToDirectory(archiveFile, stagingRoot)
@@ -221,7 +220,8 @@ class GeminiLangPackImporter(
                 sourceLabel = sourceLabel,
                 overrideArchiveSha256 = archiveSha256,
                 nameHint = originalNameHint,
-                allowIncrementalAutoMerge = allowIncrementalAutoMerge
+                allowIncrementalAutoMerge = allowIncrementalAutoMerge,
+                fallbackVersion = fallbackVersion
             )
         } finally {
             deleteQuietly(stagingRoot)
@@ -229,7 +229,7 @@ class GeminiLangPackImporter(
     }
 
     /**
-     * 将增量补丁压缩包（`.zip` / `.7z`）原地合并到指定全量底包目录中：
+     * 在临时副本上合并在线补丁，失败时继续使用原包。
      * 仅整文件覆盖或追加增量包包含的本地化 JSON，不动原底包字体及其他未涉及文件，
      * 并同步替换 `Info/version.json`、重算摘要与同步目录版本号。
      */
@@ -242,20 +242,28 @@ class GeminiLangPackImporter(
         sourceLabel: String = "MEOWPHISTO 增量补丁"
     ): LocalImportResult {
         require(archiveFile.isFile) { "增量补丁压缩包不存在: ${archiveFile.absolutePath}" }
-        resetDirectory(stagingRoot)
+        val stagingRoot = Files.createTempDirectory(cacheRoot.createDirectories(), "local-import-")
         try {
             if (isSevenZArchive(archiveFile, originalNameHint)) {
                 extractSevenZToDirectory(archiveFile, stagingRoot)
             } else {
                 extractZipToDirectory(archiveFile, stagingRoot)
             }
-            return applyIncrementalPatchDirectory(
-                sourceDir = stagingRoot,
-                basePatchDir = basePatchDir,
-                fallbackVersion = fallbackVersion,
-                fallbackNotice = fallbackNotice,
-                sourceLabel = sourceLabel
-            )
+            val files = collectStrippedFiles(stagingRoot)
+            val copy = Files.createTempDirectory(cacheRoot, "patch-merge-")
+            try {
+                basePatchDir.toFile().copyRecursively(copy.toFile())
+                return mergeStrippedIncrementalFiles(
+                    strippedFiles = files,
+                    basePatchDir = copy,
+                    fallbackVersion = fallbackVersion,
+                    fallbackNotice = fallbackNotice,
+                    sourceLabel = sourceLabel,
+                    online = true
+                )
+            } finally {
+                deleteQuietly(copy)
+            }
         } finally {
             deleteQuietly(stagingRoot)
         }
@@ -299,7 +307,7 @@ class GeminiLangPackImporter(
     ): LocalImportResult {
         val rootDoc = DocumentFile.fromTreeUri(context, treeUri)
             ?: error("无法访问所选文件夹")
-        resetDirectory(stagingRoot)
+        val stagingRoot = Files.createTempDirectory(cacheRoot.createDirectories(), "local-import-")
         try {
             var totalBytes = 0L
             var fileCount = 0
@@ -352,64 +360,29 @@ class GeminiLangPackImporter(
      * 自动扫描固定热投递目录 `DropIn_Lang_Pack` 以及 v1.0.0 旧版缓存目录。
      * 若发现新放入的压缩包/文件夹或待迁移旧缓存，自动导入并返回结果；否则返回 `null`。
      */
-    fun scanAutoImportSources(context: Context): LocalImportResult? {
-        val dropInDir = ensureDropInDirectory(context)
+    fun scanAutoImportSources(context: Context, reportErrors: Boolean = false): LocalImportResult? {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-
-        // 1. 优先扫描 DropIn_Lang_Pack 中的新 .zip / .7z 归档
-        val archives = dropInDir.listFiles()
-            ?.filter { file ->
-                file.isFile && (
-                    file.name.endsWith(".zip", ignoreCase = true) ||
-                        file.name.endsWith(".7z", ignoreCase = true)
-                    )
-            }
-            ?.sortedByDescending { it.lastModified() }
-            .orEmpty()
-
-        for (archive in archives) {
-            val importedResult = runCatching {
-                importFromArchiveFile(
-                    archiveFile = archive,
-                    originalNameHint = archive.name,
-                    sourceLabel = "DropIn 热投递压缩包 (${archive.name})"
-                )
-            }.getOrNull()
-            if (importedResult != null) {
-                val marker = File(archive.parentFile, "${archive.name}.imported")
-                if (marker.exists()) marker.delete()
-                archive.renameTo(marker)
-                return importedResult
-            }
-        }
-
-        // 2. 扫描 DropIn_Lang_Pack 下的汉化文件夹（如 DropIn_Lang_Pack/GEMINI_zh-CN）
-        val candidateDirs = buildList {
-            dropInDir.listFiles()?.filter { it.isDirectory }?.sortedByDescending { it.lastModified() }?.let(::addAll)
-            if (File(dropInDir, "Info/version.json").isFile || File(dropInDir, "StoryData").isDirectory) {
-                add(dropInDir)
-            }
-        }
-        for (dir in candidateDirs) {
-            val signature = computeDirectoryQuickSignature(dir) ?: continue
-            val lastImportedSig = prefs.getString(KEY_LAST_DROPIN_DIR_SIG, null)
-            val hasAnyCachedPatch = hasAnyCachedPatch()
-            if (signature != lastImportedSig || !hasAnyCachedPatch) {
-                val imported = runCatching {
-                    importFromLocalDirectory(
-                        sourceDir = dir.toPath(),
-                        sourceLabel = "DropIn 热投递目录 (${dir.name})",
-                        nameHint = dir.name
-                    )
-                }.getOrNull()
-                if (imported != null) {
-                    prefs.edit().putString(KEY_LAST_DROPIN_DIR_SIG, signature).apply()
-                    return imported
+        val candidates = dropInSources(context)
+        val seen = prefs.getStringSet(KEY_DROP_IN_SOURCES, emptySet()).orEmpty()
+        val hasBase = hasAnyCachedPatch()
+        for ((file, key) in candidates) {
+            if (hasBase && !reportErrors && key in seen) continue
+            val imported = try {
+                if (file.isFile) {
+                    importFromArchiveFile(file, file.name, "热投递压缩包 (${file.name})")
+                } else {
+                    importFromLocalDirectory(file.toPath(), "热投递目录 (${file.name})", nameHint = file.name)
                 }
+            } catch (error: Exception) {
+                if (reportErrors) throw error
+                continue
             }
+            // 一次只采用最新的有效包。保留公共目录原件，后续启动也不再逐个回装更早的文件。
+            prefs.edit().putStringSet(KEY_DROP_IN_SOURCES, candidates.values.toSet()).apply()
+            return imported
         }
 
-        // 3. 无缝继承 v1.0.0 已导入在 externalFilesDir/virtual_storage/lang_workspace/Raw_Lang_Pack 的汉化包
+        // 无缝继承 v1.0.0 已导入在 externalFilesDir/virtual_storage/lang_workspace/Raw_Lang_Pack 的汉化包
         if (!hasAnyCachedPatch()) {
             val externalBase = context.getExternalFilesDir(null)
             if (externalBase != null) {
@@ -440,7 +413,8 @@ class GeminiLangPackImporter(
         sourceLabel: String = "本地目录导入",
         overrideArchiveSha256: String? = null,
         nameHint: String = "",
-        allowIncrementalAutoMerge: Boolean = true
+        allowIncrementalAutoMerge: Boolean = true,
+        fallbackVersion: String? = null
     ): LocalImportResult {
         require(sourceDir.isDirectory()) { "汉化源目录不存在: $sourceDir" }
         val strippedFiles = collectStrippedFiles(sourceDir)
@@ -463,14 +437,14 @@ class GeminiLangPackImporter(
                 activeBaseDir != null &&
                 readCachedEntryCount(activeBaseDir) >= HEURISTIC_FULL_BASE_MIN_JSON_COUNT
             if (explicitPatch || heuristicPatch) {
-                if (activeBaseDir == null) {
+                val base = activeBaseDir ?: installMissingBase?.invoke() ?: run {
                     throw ArchiveValidationException(
                         "检测到增量补丁包（仅含 $candidateJsonCount 个本地化文件），请先导入全量汉化底包后再叠加增量更新"
                     )
                 }
                 return mergeStrippedIncrementalFiles(
                     strippedFiles = strippedFiles,
-                    basePatchDir = activeBaseDir,
+                    basePatchDir = base,
                     fallbackVersion = extractVersionHintFromName(nameHint),
                     fallbackNotice = null,
                     sourceLabel = "$sourceLabel（增量叠加）"
@@ -486,7 +460,8 @@ class GeminiLangPackImporter(
         val parsedVersionLong: Long? = parsedInfo?.versionLong
         val parsedVersionStr: String? = parsedInfo?.versionString
         val noticeText = parsedInfo?.notice.orEmpty()
-        val effectiveVersion = parsedVersionStr
+        val effectiveVersion = fallbackVersion?.let(::sanitizeVersionSegment)
+            ?: parsedVersionStr
             ?: SimpleDateFormat("yyyyMMddHH", Locale.US).format(Date())
 
         // 2. 检测并安装中文字体（优先 Font/Context/*.ttf，其次任意 Font/**/*.ttf 或根级 *.ttf）
@@ -711,7 +686,8 @@ class GeminiLangPackImporter(
         basePatchDir: Path,
         fallbackVersion: String?,
         fallbackNotice: String?,
-        sourceLabel: String
+        sourceLabel: String,
+        online: Boolean = false
     ): LocalImportResult {
         val baseManifestFile = basePatchDir.resolve(TranslationArchiveExtractor.MANIFEST_FILE)
         val baseManifest = PatchManifest.fromJson(
@@ -779,7 +755,8 @@ class GeminiLangPackImporter(
         }
         val parsedInfo = versionEntry?.let { parseVersionJsonFile(it.value) }
         val sanitizedFallbackVer = fallbackVersion?.trim()?.takeIf { it.isNotEmpty() }?.let(::sanitizeVersionSegment)
-        val effectiveVersion = parsedInfo?.versionString ?: sanitizedFallbackVer ?: oldVersion
+        val effectiveVersion = if (online && sanitizedFallbackVer != null) sanitizedFallbackVer
+            else parsedInfo?.versionString ?: sanitizedFallbackVer ?: oldVersion
         val effectiveVersionLong = parsedInfo?.versionLong ?: effectiveVersion.toLongOrNull()
         val effectiveNotice = when {
             !parsedInfo?.notice.isNullOrBlank() -> parsedInfo!!.notice
@@ -850,7 +827,8 @@ class GeminiLangPackImporter(
             Files.move(basePatchDir, desiredDir, StandardCopyOption.REPLACE_EXISTING)
             finalDir = desiredDir
         }
-        runCatching {
+        // 在线包等索引安装完成后再切换。
+        if (!online) {
             Files.write(cacheRoot.resolve(PINNED_PATCH_FILE), effectiveVersion.toByteArray(Charsets.UTF_8))
         }
 
@@ -872,6 +850,29 @@ class GeminiLangPackImporter(
         return Files.list(patchCacheRoot).use { stream ->
             stream.anyMatch { it.isDirectory() && it.resolve("manifest.json").isRegularFile() }
         }
+    }
+
+    fun rememberDropInSources(context: Context) {
+        val keys = dropInSources(context).values.toSet()
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putStringSet(KEY_DROP_IN_SOURCES, keys).apply()
+    }
+
+    private fun dropInSources(context: Context): Map<File, String> {
+        val root = ensureDropInDirectory(context)
+        val files = root.listFiles().orEmpty().toMutableList()
+        if (File(root, "Info/version.json").isFile || File(root, "StoryData").isDirectory) {
+            files.removeAll { it.isDirectory }
+            files.add(root)
+        }
+        return files.sortedByDescending { it.lastModified() }.mapNotNull { file ->
+            when {
+                file.isFile && (file.extension.equals("zip", true) || file.extension.equals("7z", true)) ->
+                    file to "${file.name}:${file.length()}:${file.lastModified()}"
+                file.isDirectory -> computeDirectoryQuickSignature(file)?.let { file to "${file.name}:$it" }
+                else -> null
+            }
+        }.toMap()
     }
 
     private fun computeDirectoryQuickSignature(dir: File): String? {
@@ -1064,7 +1065,7 @@ class GeminiLangPackImporter(
     }
 
     private fun sanitizeVersionSegment(raw: String): String =
-        raw.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(64).ifBlank { "local" }
+        raw.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(64).trim('.').ifBlank { "local" }
 
     private fun copyBounded(
         input: InputStream,
@@ -1127,7 +1128,7 @@ class GeminiLangPackImporter(
         const val CUSTOM_FONT_FILE_NAME = "CustomChineseFont.ttf"
         private const val DROP_IN_README_NAME = "使用说明_将汉化包ZIP或7Z放入此处即可选择导入.txt"
         private const val PREFS_NAME = "limbuspe_local_pack"
-        private const val KEY_LAST_DROPIN_DIR_SIG = "last_dropin_dir_sig"
+        private const val KEY_DROP_IN_SOURCES = "drop_in_sources"
         private const val PINNED_PATCH_FILE = "pinned_patch.name"
         private const val HEURISTIC_FULL_BASE_MIN_JSON_COUNT = 500
         private const val HEURISTIC_PATCH_MAX_JSON_COUNT = 200

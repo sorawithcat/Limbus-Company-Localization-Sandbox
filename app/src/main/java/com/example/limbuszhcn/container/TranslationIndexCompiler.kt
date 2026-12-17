@@ -893,11 +893,29 @@ internal class TranslationIndexStore(private val root: Path) {
         val pointerTemp = root.resolve(".$ACTIVE_POINTER.tmp-${System.nanoTime()}")
         pointerTemp.writeText(indexFile.toString().replace('\\', '/') + "\n", Charsets.UTF_8)
         moveAtomically(pointerTemp, root.resolve(ACTIVE_POINTER), replaceExisting = true)
+        pruneOldVersions()
         return indexFile
     }
 
+    // 仅在指针指向有效索引后清理，构建中断时仍能使用原索引。
+    fun pruneOldVersions() {
+        val pointer = root.resolve(ACTIVE_POINTER).toFile()
+        if (!pointer.isFile) return
+        val current = java.io.File(pointer.readText().trim())
+        if (!current.isFile) return
+        val versions = root.resolve("versions").toFile().absoluteFile
+        if (current.parentFile?.parentFile != versions) return
+        versions.listFiles()?.forEach { dir ->
+            if (dir.isDirectory && dir != current.parentFile &&
+                (dir.resolve(INDEX_FILE).isFile || dir.name.startsWith("."))
+            ) {
+                dir.deleteRecursively()
+            }
+        }
+    }
+
     /**
-     * 仅移除当前索引指针，保留不可变版本目录以便回退。
+     * 仅移除当前索引指针，保留最近一次编译的索引。
      *
      * @return 指针存在且已删除时返回 `true`。
      */

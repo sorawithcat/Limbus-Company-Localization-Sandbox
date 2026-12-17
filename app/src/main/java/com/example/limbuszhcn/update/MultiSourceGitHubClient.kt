@@ -168,8 +168,7 @@ internal class MultiSourceGitHubClient(
                 if (release.sha256 != null && !actualSha256.equals(release.sha256, ignoreCase = true)) {
                     throw DownloadValidationException("归档 SHA-256 校验不匹配，文件可能已损坏")
                 }
-                finalFile.deleteIfExists()
-                tempFile.moveTo(finalFile)
+                tempFile.moveTo(finalFile, overwrite = true)
                 return DownloadResult(finalFile, fromCache = false)
             } catch (error: Exception) {
                 lastError = error
