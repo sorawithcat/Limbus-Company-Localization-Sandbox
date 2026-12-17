@@ -15,6 +15,7 @@ import java.nio.file.Paths
 import java.util.Base64
 import java.util.LinkedHashSet
 import java.util.stream.Collectors
+import kotlin.io.path.createDirectories
 import kotlin.io.path.isDirectory
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.inputStream
@@ -32,7 +33,8 @@ import kotlin.io.path.writeText
  */
 class ContainerPatchInstaller(
     private val cacheRoot: Path,
-    private val storage: GameStorage
+    private val storage: GameStorage,
+    private val observeResources: Boolean = false
 ) {
     /**
      * 从指定 GitHub Releases 页面获取最新汉化包并激活完整运行时索引。
@@ -49,22 +51,84 @@ class ContainerPatchInstaller(
             InstallGitHubReleaseRequest(
                 releaseUrl = releaseUrl,
                 downloadCacheRoot = cacheRoot.resolve("downloads"),
-                patchCacheRoot = cacheRoot.resolve("patch-cache"),
+                patchCacheRoot = cacheRoot.resolve("incoming"),
                 installedVersion = installedVersion
             )
         )
         return installOnlineUpdate(result, requireNotNull(result.archive), releaseUrl)
     }
 
-    internal fun installOnlineUpdate(result: ExtractionResult, archive: Path, sourceUrl: String? = null): PatchInstallSummary {
-        val marker = result.outputDirectory.resolve(ONLINE_MARKER).toFile()
-        if (sourceUrl != null) marker.writeText(sourceUrl) else marker.createNewFile()
-        val summary = activateRedirect(result.outputDirectory, result.manifest)
-        pruneOnlineUpdates(result.outputDirectory, archive)
+    internal fun installOnlineUpdate(
+        result: ExtractionResult,
+        archive: Path,
+        sourceUrl: String? = null,
+        sourceName: String? = null
+    ): PatchInstallSummary {
+        val dir = result.outputDirectory.toFile()
+        if (sourceUrl != null) {
+            dir.resolve(ONLINE_MARKER).writeText(sourceUrl)
+            dir.resolve(FULL_VERSION).writeText(result.manifest.requestedVersion)
+            dir.resolve(SOURCE_NAME).writeText(sourceName ?: "零协会汉化")
+            dir.resolve(PATCH_VERSION).delete()
+        } else {
+            dir.resolve(ONLINE_MARKER).createNewFile()
+            dir.resolve(PATCH_VERSION).writeText(result.manifest.requestedVersion)
+        }
+        val version = result.manifest.requestedVersion
+        require(canReplaceWithOnlinePack(version)) { "有同版本的本地包，已保留。请先在管理汉化包里换个版本。" }
+        val summary = publishPack(result)
+        pruneOnlineUpdates(latestPatchDirectory(), archive)
+        return summary
+    }
+
+    internal fun installLocalPack(result: ExtractionResult): PatchInstallSummary {
+        listOf(ONLINE_MARKER, FULL_VERSION, PATCH_VERSION, SOURCE_NAME).forEach {
+            Files.deleteIfExists(result.outputDirectory.resolve(it))
+        }
+        return publishPack(result)
+    }
+
+    private fun publication() = PackPublication(cacheRoot.toFile(), listOf(
+        activeIndexPointer().toFile(),
+        cacheRoot.resolve(PINNED_PATCH_FILE).toFile(),
+        indexRoot().resolve(JP_FINGERPRINT_FILE).toFile(),
+        indexRoot().resolve(PENDING_RESOURCES).toFile(),
+        cacheRoot.resolve("runtime-font/CustomChineseFont.ttf").toFile()
+    ))
+
+    private fun publishPack(result: ExtractionResult): PatchInstallSummary {
+        val root = cacheRoot.resolve("patch-cache").createDirectories()
+        val version = result.manifest.requestedVersion
+        val target = root.resolve(version)
+        require(target.normalize().parent == root && target.fileName.toString() == version) { "汉化包版本号有误。" }
+        val summary = publication().publish(result.outputDirectory.toFile(), target.toFile()) {
+            activateRedirect(target, result.manifest, requireUsableUpdate = true)
+        }
+        TranslationIndexStore(indexRoot()).pruneOldVersions()
         return summary
     }
 
     internal fun cleanupStaleUpdates() {
+        publication().recover()
+        val root = cacheRoot.resolve("patch-cache").toFile()
+        // 旧版只在运行目录保存一份字体。切换前把它归回当前汉化包。
+        val font = cacheRoot.resolve("runtime-font/CustomChineseFont.ttf").toFile()
+        if (font.isFile) {
+            val current = latestPatchDirectory()?.toFile()
+            if (current != null && !current.resolve(font.name).exists() &&
+                !latestCachedPatchMetadata()?.customFontName.isNullOrBlank()
+            ) {
+                val temp = current.resolve("font.tmp")
+                font.copyTo(temp, overwrite = true)
+                Files.move(temp.toPath(), current.resolve(font.name).toPath())
+            }
+        }
+        cacheRoot.toFile().listFiles().orEmpty().filter { file ->
+            file.name == "incoming" || file.name.startsWith("local-import-") ||
+                file.name.startsWith("patch-merge-") || file.name.startsWith("temp-archive-")
+        }.forEach { it.deleteRecursively() }
+        root.listFiles().orEmpty().filter { it.name.endsWith(".tmp") && !it.resolve("manifest.json").isFile }
+            .forEach { it.deleteRecursively() }
         pruneOnlineUpdates()
         TranslationIndexStore(indexRoot()).pruneOldVersions()
     }
@@ -195,14 +259,20 @@ class ContainerPatchInstaller(
     fun activateRedirect(
         patchDirectory: Path,
         manifest: PatchManifest,
-        auditDirectory: Path? = null
+        auditDirectory: Path? = null,
+        requireUsableUpdate: Boolean = false
     ): PatchInstallSummary {
         var activeFiles = 0
         var candidateFiles = 0
         var availableFiles = 0
         val indexCompiler = TranslationIndexCompiler()
         val caseInsensitiveJp = buildCaseInsensitiveJapaneseLookup()
+        val noResources = observeResources && caseInsensitiveJp.isEmpty()
         manifest.entries.forEach { entry ->
+            if (noResources) {
+                candidateFiles++
+                return@forEach
+            }
             val source = patchDirectory.resolve(entry.cachePath).toAbsolutePath().normalize()
             if (!source.isRegularFile() || !source.name.endsWith(".json", ignoreCase = true)) {
                 return@forEach
@@ -240,7 +310,11 @@ class ContainerPatchInstaller(
         val resourcesReady = hasSufficientJapaneseSources(availableFiles, candidateFiles)
         val previousIndexAvailable = activeIndexPointer().isRegularFile()
         val activated = resourcesReady && compiledIndex.uniqueEntries.isNotEmpty()
+        if (!activated && requireUsableUpdate && (previousIndexAvailable || resourcesReady)) {
+            error("新汉化暂时用不了，继续用原来的版本。")
+        }
         if (activated) {
+            patchDirectory.resolve(ACTIVE_MARKER_FILE).writeText("runtime-index-jp-ui\n", Charsets.UTF_8)
             val activeIndex = TranslationIndexStore(indexRoot()).activate(compiledIndex)
             saveJapaneseResourcesFingerprint()
             runCatching {
@@ -258,7 +332,6 @@ class ContainerPatchInstaller(
                         " path=$activeIndex"
                 )
             }
-            patchDirectory.resolve(ACTIVE_MARKER_FILE).writeText("runtime-index-jp-ui\n", Charsets.UTF_8)
         } else if (!resourcesReady) {
             runCatching {
                 android.util.Log.w(
@@ -279,6 +352,14 @@ class ContainerPatchInstaller(
         }
         // 首次游戏资源尚未就绪时也要锁定新包，下次启动才能继续编译。
         pinActivePatch(manifest.requestedVersion)
+        if (activated || !previousIndexAvailable) {
+            applyFont(patchDirectory)
+            if (!activated) recordPendingResources(manifest)
+            else {
+                Files.deleteIfExists(indexRoot().resolve(PENDING_RESOURCES))
+                if (!requireUsableUpdate) TranslationIndexStore(indexRoot()).pruneOldVersions()
+            }
+        }
         return PatchInstallSummary(
             version = manifest.requestedVersion,
             writtenFiles = activeFiles,
@@ -343,9 +424,7 @@ class ContainerPatchInstaller(
         val patchDir = latestPatchDirectory() ?: return null
         val manifestFile = patchDir.resolve("manifest.json")
         if (!manifestFile.isRegularFile()) return null
-        val manifest = runCatching {
-            PatchManifest.fromJson(manifestFile.readText(Charsets.UTF_8))
-        }.getOrNull() ?: return null
+        val header = readManifestHeader(manifestFile.toFile()) ?: return null
         val metaFile = patchDir.resolve(LOCAL_PACK_META_FILE)
         val props = java.util.Properties().apply {
             if (metaFile.isRegularFile()) {
@@ -353,10 +432,13 @@ class ContainerPatchInstaller(
             }
         }
         return CachedPatchMetadata(
-            version = manifest.requestedVersion,
-            jsonFileCount = manifest.extractedFileCount,
+            version = header.version,
+            jsonFileCount = header.count,
             notice = props.getProperty("notice").orEmpty(),
-            sourceLabel = props.getProperty("sourceLabel", "本地汉化包"),
+            sourceLabel = patchDir.resolve(SOURCE_NAME).toFile().takeIf { it.isFile }?.readText()
+                ?: props.getProperty("sourceLabel", "零协会汉化").removeSuffix(" 全量包"),
+            fullVersion = patchDir.resolve(FULL_VERSION).toFile().takeIf { it.isFile }?.readText(),
+            patchVersion = patchDir.resolve(PATCH_VERSION).toFile().takeIf { it.isFile }?.readText(),
             customFontName = props.getProperty("customFontName").orEmpty()
         )
     }
@@ -370,29 +452,54 @@ class ContainerPatchInstaller(
      */
     fun shouldRecompileForCurrentResources(): Boolean {
         val latest = latestPatchDirectory() ?: return false
-        val active = activeInstallSummary() ?: return true
+        val active = activeInstallSummary()
+        if (active == null) {
+            val pending = indexRoot().resolve(PENDING_RESOURCES).toFile()
+            if (!pending.isFile) return true
+            return pending.readText() != pendingResourcesKey(latest)
+        }
         val activeManifest = activeIndexManifestProperties() ?: return true
         // 先检查 schema、版本和归档摘要；这些轻量元数据已经能确定索引过期时，
         // 不再提前遍历整个日文资源树。
         if (!activeManifest.usesCurrentTranslationIndexCompiler()) return true
-        val latestManifest = runCatching {
-            PatchManifest.fromJson(latest.resolve("manifest.json").readText(Charsets.UTF_8))
-        }.getOrNull() ?: return false
-        if (active.version != latestManifest.requestedVersion) return true
-        // 汉化包可能保持同一版本号但替换内容；必须比较归档摘要，避免继续使用旧索引。
-        if (!activeManifest.matchesTranslationArchive(latestManifest.archiveSha256)) return true
-        val jpPaths = storage.listJapaneseResourcePaths()
-        if (jpPaths.isEmpty()) return false
+        val latestManifest = readManifestHeader(latest.resolve("manifest.json").toFile()) ?: return false
+        if (active.version != latestManifest.version) return true
+        if (!activeManifest.matchesTranslationArchive(latestManifest.archive)) return true
+        val current = resourceSnapshot()
+        if (current.startsWith("0:")) return false
         val savedFp = runCatching {
             val fpFile = indexRoot().resolve(JP_FINGERPRINT_FILE)
             if (fpFile.isRegularFile()) fpFile.readText(Charsets.UTF_8).trim() else ""
         }.getOrDefault("")
-        return savedFp != computeJapaneseFingerprint(jpPaths)
+        return savedFp != current
     }
 
-    /**
-     * 索引 schema 或译名选择策略变化后，旧索引即使汉化包版本没变也必须重建。
-     */
+    private fun applyFont(dir: Path) {
+        val name = com.example.limbuszhcn.update.GeminiLangPackImporter.CUSTOM_FONT_FILE_NAME
+        val target = cacheRoot.resolve("runtime-font").createDirectories().resolve(name)
+        val font = dir.resolve(name)
+        if (font.isRegularFile()) {
+            val temp = target.resolveSibling("$name.tmp")
+            Files.copy(font, temp, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            Files.move(temp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        } else {
+            Files.deleteIfExists(target)
+        }
+    }
+
+    private fun pendingResourcesKey(dir: Path): String =
+        "${dir.name}:${dir.resolve("manifest.json").toFile().lastModified()}:${resourceSnapshot()}"
+
+    private fun recordPendingResources(manifest: PatchManifest) {
+        val dir = cacheRoot.resolve("patch-cache").resolve(manifest.requestedVersion)
+        indexRoot().createDirectories().resolve(PENDING_RESOURCES).writeText(pendingResourcesKey(dir))
+    }
+
+    internal fun resourceSnapshot(): String {
+        fun scan() = computeJapaneseFingerprint(storage.listJapaneseResourcePaths())
+        return if (observeResources) JapaneseResources.snapshot(File(storage.rootPath(), "jp"), ::scan) else scan()
+    }
+
     private fun activeIndexManifestProperties(): java.util.Properties? {
         val pointer = activeIndexPointer()
         if (!pointer.isRegularFile()) return null
@@ -408,10 +515,9 @@ class ContainerPatchInstaller(
 
     private fun saveJapaneseResourcesFingerprint() {
         runCatching {
-            val jpPaths = storage.listJapaneseResourcePaths()
             val dir = indexRoot()
             Files.createDirectories(dir)
-            dir.resolve(JP_FINGERPRINT_FILE).writeText(computeJapaneseFingerprint(jpPaths), Charsets.UTF_8)
+            dir.resolve(JP_FINGERPRINT_FILE).writeText(resourceSnapshot(), Charsets.UTF_8)
         }
     }
 
@@ -605,7 +711,10 @@ class ContainerPatchInstaller(
      * 锁定指定版本为当前用户主动选定的生效补丁。
      */
     fun pinActivePatch(version: String) {
-        cacheRoot.resolve(PINNED_PATCH_FILE).writeText(version.trim(), Charsets.UTF_8)
+        val temp = cacheRoot.resolve("$PINNED_PATCH_FILE.tmp")
+        temp.writeText(version.trim(), Charsets.UTF_8)
+        Files.move(temp, cacheRoot.resolve(PINNED_PATCH_FILE), java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+            java.nio.file.StandardCopyOption.REPLACE_EXISTING)
     }
 
     /**
@@ -674,12 +783,13 @@ class ContainerPatchInstaller(
                     if (metaFile.isFile) metaFile.inputStream().use(::load)
                 }
                 CachedPatchMetadata(
-                    version = header.first,
-                    jsonFileCount = header.second,
+                    version = header.version,
+                    jsonFileCount = header.count,
                     notice = props.getProperty("notice").orEmpty(),
-                    sourceLabel = props.getProperty("sourceLabel", "已导入汉化包"),
+                    sourceLabel = dir.resolve(SOURCE_NAME).takeIf { it.isFile }?.readText()
+                        ?: props.getProperty("sourceLabel", "零协会汉化"),
                     customFontName = props.getProperty("customFontName").orEmpty(),
-                    isActive = (header.first == activeVer)
+                    isActive = (header.version == activeVer)
                 )
             }.getOrNull()
         }.sortedWith(
@@ -688,7 +798,10 @@ class ContainerPatchInstaller(
         )
     }
 
-    private fun readManifestHeader(manifestFile: File): Pair<String, Int>? {
+    private data class Header(val version: String, val count: Int, val archive: String)
+
+    private fun readManifestHeader(manifestFile: File): Header? {
+        var archive = ""
         var requestedVersion: String? = null
         var extractedFileCount: Int? = null
         manifestFile.bufferedReader(Charsets.UTF_8).useLines { lines ->
@@ -697,6 +810,7 @@ class ContainerPatchInstaller(
                     val m = Regex(""""requestedVersion"\s*:\s*"([^"]+)"""").find(line)
                     if (m != null) requestedVersion = m.groupValues[1]
                 }
+                if (line.contains("\"archiveSha256\"")) archive = line.substringAfter(':').trim().trimEnd(',').trim('"')
                 if (extractedFileCount == null) {
                     val m = Regex(""""extractedFileCount"\s*:\s*(\d+)""").find(line)
                     if (m != null) extractedFileCount = m.groupValues[1].toIntOrNull()
@@ -709,7 +823,7 @@ class ContainerPatchInstaller(
                 }
             }
         }
-        return if (requestedVersion != null) Pair(requestedVersion, extractedFileCount ?: 0) else null
+        return requestedVersion?.let { Header(it, extractedFileCount ?: 0, archive) }
     }
 
     private fun latestPatchDirectory(): Path? {
@@ -758,6 +872,10 @@ class ContainerPatchInstaller(
         Base64.getUrlEncoder().withoutPadding().encodeToString(toByteArray(Charsets.UTF_8))
 
     companion object {
+        private const val FULL_VERSION = ".full-version"
+        private const val PATCH_VERSION = ".patch-version"
+        private const val SOURCE_NAME = ".source-name"
+        private const val PENDING_RESOURCES = "waiting-for-resources"
         private const val ONLINE_MARKER = ".online-update"
         private const val BASELINE_DIR = "baseline"
         private const val ACTIVE_REDIRECT_FILE = "active-redirects.tsv"
@@ -782,7 +900,9 @@ data class CachedPatchMetadata(
     val notice: String = "",
     val sourceLabel: String = "",
     val customFontName: String = "",
-    val isActive: Boolean = false
+    val isActive: Boolean = false,
+    val fullVersion: String? = null,
+    val patchVersion: String? = null
 )
 
 internal fun hasSufficientJapaneseSources(available: Int, candidate: Int): Boolean =

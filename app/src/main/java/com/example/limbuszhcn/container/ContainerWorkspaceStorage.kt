@@ -122,6 +122,7 @@ class ContainerWorkspaceStorage(
 class LocalContainerRuntime(
     private val workspaceRoot: Path
 ) : ContainerRuntime {
+    private val syncPending = workspaceRoot.resolve("sync-pending")
     private val metadataFile = workspaceRoot.resolve("container-state.properties")
     private val localizeRoot = workspaceRoot
         .resolve("virtual-data")
@@ -151,27 +152,32 @@ class LocalContainerRuntime(
             },
             importedSplits = importedSplits,
             importedVersionCode = versionCode,
+            requiresInstalledGameResync = syncPending.exists(),
             importSource = source
         )
     }
 
+    internal fun beginSync() {
+        workspaceRoot.createDirectories()
+        syncPending.toFile().createNewFile()
+    }
+
     override fun importGame(request: GameImportRequest): GameImportResult {
-        require(request.splitApkPaths.isNotEmpty()) { "需要至少一个 split APK 路径" }
-        val splitDir = workspaceRoot.resolve("splits")
-        splitDir.createDirectories()
-        Files.list(splitDir).use { paths ->
-            paths
-                .filter { it.isRegularFile() && it.name.endsWith(".apk", ignoreCase = true) }
-                .forEach { Files.deleteIfExists(it) }
-        }
-        request.splitApkPaths.forEach { rawPath ->
-            val source = java.io.File(rawPath).toPath()
-            require(source.isRegularFile()) { "Split APK does not exist: $rawPath" }
-            Files.copy(
-                source,
-                splitDir.resolve(source.fileName),
-                java.nio.file.StandardCopyOption.REPLACE_EXISTING
-            )
+        require(request.splitApkPaths.isNotEmpty()) { "没有找到游戏安装包。" }
+        beginSync()
+        val splitDir = workspaceRoot.resolve("splits").toFile()
+        recoverDirectory(splitDir)
+        val staged = workspaceRoot.resolve(".splits.installing").toFile()
+        staged.deleteRecursively()
+        check(staged.mkdirs()) { "无法创建游戏安装目录。" }
+        try {
+            request.splitApkPaths.forEach { rawPath ->
+                val source = java.io.File(rawPath)
+                source.copyTo(staged.resolve(source.name))
+            }
+            replaceDirectory(staged, splitDir)
+        } finally {
+            staged.deleteRecursively()
         }
         localizeRoot.resolve("en").createDirectories()
         metadataFile.parent.createDirectories()
@@ -180,9 +186,12 @@ class LocalContainerRuntime(
         metadata.setProperty("importedSplits", request.splitApkPaths.size.toString())
         metadata.setProperty("source", request.source)
         request.versionCode?.let { metadata.setProperty("versionCode", it.toString()) }
-        metadataFile.outputStream().use { output ->
+        val temp = metadataFile.resolveSibling("container-state.tmp")
+        temp.outputStream().use { output ->
             metadata.store(output, "Limbus container import state")
         }
+        Files.move(temp, metadataFile, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+        Files.deleteIfExists(syncPending)
         return GameImportResult(
             importedSplits = request.splitApkPaths.size,
             packageName = GAME_PACKAGE,

@@ -109,6 +109,13 @@ class MicrogContainerConfig(private val context: Context) {
 
     /** 标记容器迁移已经完成，并同步落盘以免下次启动重复执行。 */
     fun markMigrationCompleted() {
+        val current = preferences.getString(KEY_SOURCE, null)
+        if (current?.startsWith(SOURCE_BUNDLED_PREFIX) == true) {
+            val keep = current.removePrefix(SOURCE_BUNDLED_PREFIX).safePathSegment()
+            File(context.filesDir, BUNDLED_STAGE_DIRECTORY).listFiles()?.forEach { dir ->
+                if (dir.isDirectory && dir.name != keep) dir.deleteRecursively()
+            }
+        }
         preferences.edit().putBoolean(KEY_MIGRATION_COMPLETED, true).commit()
     }
 

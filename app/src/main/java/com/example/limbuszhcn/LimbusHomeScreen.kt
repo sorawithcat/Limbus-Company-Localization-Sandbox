@@ -114,6 +114,8 @@ internal fun LimbusPeScreenRedesign(
     dropInPath: String,
     translationEnabled: Boolean,
     compatibilityReport: DeviceCompatibilityReport,
+    loading: Boolean = false,
+    storageGiB: Long? = null,
     installationRequired: Boolean = !containerStatus.gameImported || (translationEnabled && cachedMeta == null),
     translationSources: List<TranslationSource> = TranslationSourceStore.BUILTIN_SOURCES,
     selectedTranslationSource: TranslationSource = TranslationSourceStore.DEFAULT_SOURCE,
@@ -176,6 +178,7 @@ internal fun LimbusPeScreenRedesign(
 
     val needsSync = containerStatus.gameImported && containerStatus.requiresInstalledGameResync
     val launchLabel = when {
+        loading -> "正在读取…"
         installationRequired -> "一键安装"
         needsSync -> "启动游戏"
         gameRunning && restartForTranslation -> "重启并应用更改"
@@ -234,7 +237,7 @@ internal fun LimbusPeScreenRedesign(
                     if (selectedTab != HostTab.Launch) {
                         OutlinedButton(
                             onClick = onLaunchGameClick,
-                            enabled = !busy,
+                            enabled = !busy && !loading,
                             shape = ControlShape,
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp)
                         ) { Text(launchLabel) }
@@ -304,6 +307,8 @@ internal fun LimbusPeScreenRedesign(
                         sourceName = selectedTranslationSource.name,
                         compatibilityReport = compatibilityReport,
                         iconRes = selectedAppIcon.iconRes,
+                        loading = loading,
+                        storageGiB = storageGiB,
                         installationRequired = installationRequired,
                         launchLabel = launchLabel,
                         busy = busy,
@@ -424,6 +429,8 @@ private fun LaunchPage(
     sourceName: String,
     compatibilityReport: DeviceCompatibilityReport,
     iconRes: Int,
+    loading: Boolean,
+    storageGiB: Long?,
     installationRequired: Boolean,
     launchLabel: String,
     busy: Boolean,
@@ -435,15 +442,18 @@ private fun LaunchPage(
 ) {
     val active = lastInstall?.indexActivated == true && lastInstall.version == cachedMeta?.version
     val status = when {
+        loading -> "边狱公司"
         !compatibilityReport.isSupported -> "这台手机不支持游戏"
         !containerStatus.available -> "启动器没准备好"
         installationRequired -> "首次安装"
+        changesPending && active -> "汉化已准备好"
         changesPending -> "汉化设置已更改"
         !translationEnabled -> "原版游戏"
         active -> "已开启汉化"
         else -> "汉化包已安装"
     }
     val detail = when {
+        loading -> "正在读取游戏信息…"
         !compatibilityReport.hasRequiredAbi -> "需要支持 arm64 的手机。"
         !compatibilityReport.isSupported -> "需要 Android 8 或更高版本。"
         !containerStatus.available -> "请重试。还是打不开的话，去「工具」导出日志。"
@@ -452,8 +462,8 @@ private fun LaunchPage(
         containerStatus.gameImported && containerStatus.requiresInstalledGameResync -> "游戏有更新，启动时会自动同步。"
         changesPending -> "重启游戏后生效。"
         !translationEnabled -> "要用中文，去「汉化」打开开关。"
-        active -> "汉化 v${cachedMeta.version}"
-        else -> "进游戏下载完资源，再启动一次就能用中文。"
+        active -> cachedMeta.displayName()
+        else -> "进游戏下载资源，汉化准备好后重启一次游戏。"
     }
     PageColumn {
         Column(
@@ -475,12 +485,18 @@ private fun LaunchPage(
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(top = 6.dp, bottom = 24.dp)
             )
-            if (installationRequired && !compatibilityReport.isIgnoringBatteryOptimizations) {
+            if (!loading && translationEnabled && LauncherTasks.updateNote.isNotEmpty()) {
+                Hint(LauncherTasks.updateNote)
+            }
+            if (!loading && installationRequired && storageGiB != null && storageGiB < 15) {
+                Hint("还剩 $storageGiB GB，建议再腾出 ${15 - storageGiB} GB 给游戏资源。")
+            }
+            if (!loading && installationRequired && !compatibilityReport.isIgnoringBatteryOptimizations) {
                 TextButton(onClick = onRequestBatteryOptimization, enabled = !busy) {
                     Text("允许后台运行，方便切出去登录")
                 }
             }
-            PrimaryAction(launchLabel, !busy, onLaunch)
+            PrimaryAction(launchLabel, !busy && !loading && compatibilityReport.isSupported, onLaunch)
             if (showRestart && !installationRequired) TextButton(onClick = onRestart, enabled = !busy) { Text("重启游戏") }
         }
     }
@@ -514,6 +530,7 @@ private fun TranslationPage(
     onScanDropInAndRefreshClick: () -> Unit
 ) {
     var showSourceDialog by remember { mutableStateOf(false) }
+    var advanced by remember { mutableStateOf(false) }
 
     PageColumn {
         SwitchRow(
@@ -523,19 +540,26 @@ private fun TranslationPage(
                 !translationEnabled -> "已关闭，汉化包还在。"
                 cachedMeta == null -> "启动时会自动安装汉化包。"
                 lastInstall?.version != cachedMeta.version -> "已安装 v${cachedMeta.version}，等游戏下载完资源再启动。"
-                else -> "v${cachedMeta.version} · $fontStatus"
+                else -> cachedMeta.displayName()
             },
             checked = translationEnabled,
             enabled = !busy,
             onChange = onToggleTranslationEnabled
         )
-        cachedMeta?.notice?.takeIf { it.isNotBlank() }?.let { Notes("汉化包说明", it) }
         Divider()
-        Group("完整汉化包") {
+        Group("汉化来源") {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Text(selectedTranslationSource.name, modifier = Modifier.weight(1f))
                 TextButton(onClick = { showSourceDialog = true }, enabled = !busy) { Text("换个来源") }
             }
+            if (LauncherTasks.updateNote.isNotEmpty() && translationEnabled) Hint(LauncherTasks.updateNote)
+        }
+        TextButton(onClick = { advanced = !advanced }) { Text(if (advanced) "收起高级设置" else "高级设置") }
+        if (!advanced) return@PageColumn
+        Divider()
+        Group("完整汉化包") {
+            if (cachedMeta != null) Hint("当前字体 · $fontStatus")
+            cachedMeta?.notice?.takeIf { it.isNotBlank() }?.let { Notes("汉化包说明", it) }
             when (val check = translationSourceCheckState) {
                 is TranslationSourceCheckState.Checking -> if (check.sourceId == selectedTranslationSource.id) Hint("正在检查更新…")
                 is TranslationSourceCheckState.UpdateAvailable -> if (check.info.sourceId == selectedTranslationSource.id) {
@@ -923,6 +947,12 @@ private fun summarizeGitHubRepo(url: String): String {
         .removeSuffix("/releases")
 }
 
+private fun CachedPatchMetadata.displayName(): String {
+    val label = sourceLabel.ifBlank { "汉化" }.substringBefore("（").substringBefore(" (")
+    return if (patchVersion != null && fullVersion != null) "$label v$fullVersion · 补丁 $patchVersion"
+        else "$label v$version"
+}
+
 private fun formatPatchSize(bytes: Long): String {
     val safe = bytes.coerceAtLeast(0L)
     return if (safe >= 1024L * 1024L) {
@@ -989,7 +1019,7 @@ private fun SettingsPage(
             when (val state = launcherUpdateState) {
                 LauncherUpdateState.Idle, is LauncherUpdateState.UpToDate -> {
                     if (state is LauncherUpdateState.UpToDate) Hint(state.checkedAtSummary)
-                    PrimaryAction("检查并更新", !busy, onCheckLauncherUpdateClick)
+                    PrimaryAction("检查并更新", !busy && !gameRunning, onCheckLauncherUpdateClick)
                 }
                 LauncherUpdateState.Checking -> Hint("正在检查更新…")
                 is LauncherUpdateState.Available -> {
@@ -1017,8 +1047,8 @@ private fun SettingsPage(
                     TextButton(onClick = onCancelLauncherUpdateDownloadClick) { Text("取消下载") }
                 }
                 is LauncherUpdateState.ReadyToInstall -> {
-                    Hint("${state.release.displayLabel} 已下载。安装会保留游戏数据。")
-                    PrimaryAction("继续安装", !busy, { onInstallLauncherUpdateClick(state.apkFile) })
+                    Hint(if (gameRunning) "新版已下载，退出游戏后就能安装。" else "${state.release.displayLabel} 已下载，安装会保留游戏数据。")
+                    PrimaryAction("安装新版", !busy && !gameRunning, { onInstallLauncherUpdateClick(state.apkFile) })
                 }
                 is LauncherUpdateState.Error -> {
                     Hint(state.message)
@@ -1173,27 +1203,36 @@ private fun Action(label: String, enabled: Boolean, onClick: () -> Unit, modifie
 
 @Composable
 private fun TerminalBusyDialog(message: String, onCancel: (() -> Unit)? = null) {
+    val progress = LauncherTasks.download
+    val skip = LauncherTasks.skippable
     AlertDialog(
         onDismissRequest = {},
         shape = PanelShape,
         confirmButton = {
-            if (onCancel != null) {
-                TextButton(onClick = onCancel) {
-                    Text("取消")
-                }
+            if (skip) {
+                TextButton(onClick = {
+                    LauncherTasks.skipped = true
+                    LauncherTasks.skippable = false
+                    LauncherTasks.stage = "正在跳过更新…"
+                }) { Text("跳过更新") }
+            } else if (onCancel != null) {
+                TextButton(onClick = onCancel) { Text("取消") }
             }
         },
         text = {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(28.dp),
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Text(message, style = MaterialTheme.typography.bodyMedium)
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                Text(message, style = MaterialTheme.typography.titleMedium)
+                if (progress != null && progress.total > 0) {
+                    val part = (progress.bytes.toFloat() / progress.total).coerceIn(0f, 1f)
+                    LinearProgressIndicator(progress = { part }, modifier = Modifier.fillMaxWidth())
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Hint("${formatMegabytes(progress.bytes)} / ${formatMegabytes(progress.total)}")
+                        Text("${(part * 100).toInt()}%")
+                    }
+                } else {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    if (progress != null) Hint("已下载 ${formatMegabytes(progress.bytes)}")
+                }
             }
         }
     )

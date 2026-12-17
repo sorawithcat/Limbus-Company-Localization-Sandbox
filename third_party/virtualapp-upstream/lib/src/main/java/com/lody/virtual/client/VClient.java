@@ -1420,7 +1420,8 @@ public final class VClient extends IVClient.Stub {
             return;
         }
         File staging = new File(fontDirectory, fontFile.getName() + ".tmp");
-        try (InputStream input = context.getAssets().open(assetPath);
+        try (InputStream asset = context.getAssets().open(assetPath + ".xz");
+             InputStream input = new org.tukaani.xz.XZInputStream(asset);
              FileOutputStream output = new FileOutputStream(staging)) {
             byte[] buffer = new byte[64 * 1024];
             int count;

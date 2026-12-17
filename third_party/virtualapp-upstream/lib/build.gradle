@@ -111,6 +111,7 @@ gradle.taskGraph.afterTask { task ->
 }
 
 dependencies {
+    implementation libs.xz
     implementation fileTree(include: ['*.jar'], dir: 'libs')
     implementation 'androidx.core:core:1.15.0'
     // Android 16 会拦截原先的系统访问方式；该组件负责在应用启动早期恢复必要访问。

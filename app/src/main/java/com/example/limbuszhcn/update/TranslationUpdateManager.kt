@@ -33,7 +33,8 @@ internal class TranslationUpdateManager(
      */
     fun installFromGitHub(
         request: InstallGitHubReleaseRequest,
-        release: GitHubTranslationRelease = GitHubTranslationReleaseClient(request.releaseUrl, transport).fetchRelease()
+        release: GitHubTranslationRelease = GitHubTranslationReleaseClient(request.releaseUrl, transport).fetchRelease(),
+        download: DownloadSession? = null
     ): ExtractionResult {
         request.downloadCacheRoot.createDirectories()
         request.patchCacheRoot.createDirectories()
@@ -45,7 +46,7 @@ internal class TranslationUpdateManager(
         }
 
         logInfo("Downloading GitHub translation package version=${release.version}")
-        val archive = TranslationPackageDownloader(transport).download(
+        val archive = TranslationPackageDownloader(transport, if (download?.optional == true) 1 else 3, download).download(
             DownloadRequest(
                 url = release.assetUrl,
                 version = release.version.toString(),
@@ -54,6 +55,7 @@ internal class TranslationUpdateManager(
             )
         )
 
+        download?.extracting()
         logInfo("Extracting GitHub translation package file=${archive.file}, fromCache=${archive.fromCache}")
         return extractor.extract(
             ExtractionRequest(
@@ -223,7 +225,8 @@ internal class GitHubTranslationReleaseClient(
  */
 internal class TranslationPackageDownloader(
     private val transport: HttpTransport = UrlConnectionHttpTransport(),
-    private val maxAttempts: Int = 3
+    private val maxAttempts: Int = 3,
+    private val session: DownloadSession? = null
 ) {
     /**
      * 下载或复用指定版本的汉化归档。
@@ -258,6 +261,7 @@ internal class TranslationPackageDownloader(
                         url = request.url,
                         method = "GET",
                         headers = mapOf("User-Agent" to "limbuszhcn-android"),
+                        readTimeoutMillis = if (session?.optional == true) 5_000 else 30_000,
                         redirectPolicy = GitHubRedirectPolicy.RELEASE_ASSET
                     )
                 )
@@ -299,6 +303,7 @@ internal class TranslationPackageDownloader(
     private fun copyResponse(response: HttpResponse, destination: Path): Long {
         var total = 0L
         response.body.use { input ->
+            session?.start(destination, response.contentLength)
             BufferedOutputStream(destination.outputStream()).use { output ->
                 val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                 while (true) {
@@ -308,6 +313,7 @@ internal class TranslationPackageDownloader(
                     }
                     output.write(buffer, 0, read)
                     total += read
+                    session?.report(total, response.contentLength)
                 }
             }
         }

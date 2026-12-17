@@ -9,6 +9,7 @@ captures/
 
 # Local Environment & Secrets
 local.properties
+/signing/keystore.properties
 local.signing.properties
 *.signing.properties
 *.jks

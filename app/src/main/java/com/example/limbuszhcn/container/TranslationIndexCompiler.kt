@@ -869,7 +869,7 @@ internal class TranslationIndexStore(private val root: Path) {
         versions.createDirectories()
         val directoryName =
             "${index.version.safePathSegment()}-s$INDEX_SCHEMA-" +
-                "${COMPILER_VERSION.safePathSegment()}-${index.inputSha256.take(12)}"
+                "${COMPILER_VERSION.safePathSegment()}-${index.inputSha256.take(12)}-${index.archiveSha256.take(12).safePathSegment()}"
         val versionDirectory = versions.resolve(directoryName)
         if (!versionDirectory.isDirectory()) {
             val staging = versions.resolve(".$directoryName.staging-${System.nanoTime()}")
@@ -893,7 +893,6 @@ internal class TranslationIndexStore(private val root: Path) {
         val pointerTemp = root.resolve(".$ACTIVE_POINTER.tmp-${System.nanoTime()}")
         pointerTemp.writeText(indexFile.toString().replace('\\', '/') + "\n", Charsets.UTF_8)
         moveAtomically(pointerTemp, root.resolve(ACTIVE_POINTER), replaceExisting = true)
-        pruneOldVersions()
         return indexFile
     }
 

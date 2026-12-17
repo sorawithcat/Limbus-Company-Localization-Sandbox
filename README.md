@@ -1,36 +1,36 @@
 # Limbus Localizer · 边狱公司安卓汉化启动器
 
 [![Release](https://img.shields.io/github/v/release/sorawithcat/Limbus-Company-Localization-Sandbox?color=crimson)](https://github.com/sorawithcat/Limbus-Company-Localization-Sandbox/releases)
-[![Android 12~17 Supported](https://img.shields.io/badge/Android-12%20~%2017-brightgreen.svg)](#安装)
+[![最低 Android 8](https://img.shields.io/badge/Android-8%2B-brightgreen.svg)](#安装)
 [![License](https://img.shields.io/badge/License-GPL--3.0-lightgrey.svg)](LICENSE)
 
 用中文玩安卓版《边狱公司》。不用 Root，也不用改游戏安装包。支持 Google 和 Apple 登录。
 
 ## 安装
 
-从 [下载页](https://github.com/sorawithcat/Limbus-Company-Localization-Sandbox/releases/latest) 下载 `LimbusLocalizer-v*-arm64-v8a.apk`。适用于 Android 12～17 的 arm64 手机，建议留出 15～20 GB 空间。
+从 [下载页](https://github.com/sorawithcat/Limbus-Company-Localization-Sandbox/releases/latest) 下载 `LimbusLocalizer-v*-arm64-v8a.apk`。需要 Android 8 或更高版本的 arm64 手机，建议留出 15～20 GB 空间。
 
 **从原项目换过来？** 两个版本的签名不同，不能直接覆盖。先确认账号已绑定，在旧启动器的「工具」里导出资源，再卸载旧启动器。换好后可以导入资源。不要卸载正版游戏。
 
 1. 第一次打开，按手机提示授权。切出去登录时游戏容易被关掉的话，可以允许后台运行。
 2. 点 **一键安装**，启动器会同步游戏，装好汉化和字体。手机上没有正版游戏时，会打开 Google Play。装好游戏后返回即可继续。
-3. 点 **启动游戏**。第一次进游戏要登录、下载资源。下载完再启动一次，就能看到中文。
+3. 点 **启动游戏**。第一次进游戏要登录、下载资源。资源下好后，启动器会准备汉化。回到首页，点 **重启并应用更改**。如果游戏已经退出，直接点 **启动游戏**。
 
-以后打开只要点 **启动游戏**。
+以后打开只要点 **启动游戏**。如果游戏还在运行，点 **返回游戏** 就能接着玩。
 
 ## 自动更新
 
 - **游戏**　在 Google Play 更新正版游戏后，启动器会自动同步。
-- **汉化**　启动前检查所选来源。默认用零协会汉化，两种内置来源都会自动装较新的 MEOWPHISTO 补丁。连不上时继续用已有的汉化。自己导入的包不会自动换成在线版。
-- **启动器**　打开时会从[这个仓库](https://github.com/sorawithcat/Limbus-Company-Localization-Sandbox/releases/latest)检查并下载新版。安装 APK 时需要系统确认。以后更新这个版本直接覆盖安装，别先卸载。
+- **汉化**　启动前检查所选来源。默认用零协会汉化，两种内置来源都会自动装较新的 MEOWPHISTO 补丁。有可用的汉化时，网慢可以点「跳过更新」。连不上时继续用已有的汉化。自己导入的包不会自动换成在线版。
+- **启动器**　打开时会从[这个仓库](https://github.com/sorawithcat/Limbus-Company-Localization-Sandbox/releases/latest)检查并下载新版。下载完，在右上角「设置」点「安装新版」，按系统提示确认。以后更新这个版本直接覆盖安装，别先卸载。
 
 在线更新只留最新一份。自己导入的其他汉化包和手机上的原文件会保留。
 
 ## 换汉化包
 
-在「汉化」点「换个来源」，可以选零协会、MEOWPHISTO，或添加公开的 GitHub 仓库。选好后点「一键安装完整包」。
+在「汉化」点「换个来源」，可以选零协会、MEOWPHISTO，或添加公开的 GitHub 仓库。用在线汉化时，下次启动会自动换到所选来源。想立即换，或正在使用本地包，打开「高级设置」，点「一键安装完整包」。
 
-已有 ZIP、7Z 或解压后的文件夹，直接在「本地汉化包」里选就行。也可以把包放进 `Download/LimbusLocalizer`，点「扫描并安装」。第一次扫描需要授权。
+已有 ZIP、7Z 或解压后的文件夹，在「汉化 → 高级设置 → 本地汉化包」里选就行。也可以把包放进 `Download/LimbusLocalizer`，点「授权并安装」。只有扫描下载目录才需要允许访问所有文件，在线安装和直接选文件都不用。
 
 ## 常见问题
 

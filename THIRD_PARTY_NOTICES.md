@@ -38,8 +38,8 @@ compatibility layer without downloading executable code at first launch.
 
 ## Chinese localization fonts
 
-- Runtime asset (Regular): `app/src/main/assets/runtime/ChineseFont.ttf` (`SarasaGothicSC-Regular.ttf`, SHA-256: `6541a94ad09601b71dff4100360807f4bb2068a0d5fe8b76c71a75e0cb6cf749`)
-- Runtime asset (Bold): `app/src/main/assets/runtime/ChineseFontBold.ttf` (`SarasaGothicSC-Bold.ttf`, SHA-256: `a56a06f1af27726bc5def015b61deecbbdf5ae6d954a91b1131d8a17290def35`)
+- Runtime asset (Regular): `app/src/main/assets/runtime/ChineseFont.ttf.xz` (uncompressed `SarasaGothicSC-Regular.ttf`, SHA-256: `6541a94ad09601b71dff4100360807f4bb2068a0d5fe8b76c71a75e0cb6cf749`)
+- Runtime asset (Bold): `app/src/main/assets/runtime/ChineseFontBold.ttf.xz` (uncompressed `SarasaGothicSC-Bold.ttf`, SHA-256: `a56a06f1af27726bc5def015b61deecbbdf5ae6d954a91b1131d8a17290def35`)
 - Source project: <https://github.com/be5invis/Sarasa-Gothic>
 - Release asset: `SarasaGothicSC-TTF-1.0.40.7z`
 - Sarasa Gothic license: SIL Open Font License 1.1

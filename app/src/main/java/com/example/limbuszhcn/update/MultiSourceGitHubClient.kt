@@ -113,7 +113,8 @@ internal class MultiSourceGitHubClient(
     fun downloadAsset(
         release: GitHubPackReleaseInfo,
         destinationDirectory: Path,
-        maxAttempts: Int = 3
+        maxAttempts: Int = 3,
+        session: DownloadSession? = null
     ): DownloadResult {
         val validatedUrl = validateAssetDownloadUrl(
             url = release.assetUrl,
@@ -148,7 +149,7 @@ internal class MultiSourceGitHubClient(
                         allowRedirect = { origin, target ->
                             allowsAssetRedirect(origin, target)
                         },
-                        readTimeoutMillis = 180_000
+                        readTimeoutMillis = if (session?.optional == true) 5_000 else 30_000
                     )
                 )
                 if (response.statusCode != HttpURLConnection.HTTP_OK) {
@@ -159,7 +160,7 @@ internal class MultiSourceGitHubClient(
                     response.body.close()
                     throw DownloadValidationException("远端归档体积超出安全限制")
                 }
-                val (writtenBytes, actualSha256) = copyAndDigest(response, tempFile, maxBytes)
+                val (writtenBytes, actualSha256) = copyAndDigest(response, tempFile, maxBytes, session)
                 if (response.contentLength > 0 && writtenBytes != response.contentLength) {
                     throw DownloadValidationException(
                         "归档大小校验失败：期望 ${response.contentLength} 字节，实际 $writtenBytes 字节"
@@ -402,17 +403,20 @@ internal class MultiSourceGitHubClient(
     private fun copyAndDigest(
         response: MultiSourceHttpResponse,
         destination: Path,
-        maxBytes: Long
+        maxBytes: Long,
+        session: DownloadSession?
     ): Pair<Long, String> {
         val digest = MessageDigest.getInstance("SHA-256")
         var total = 0L
         response.body.use { input ->
+            session?.start(destination, response.contentLength)
             BufferedOutputStream(destination.outputStream()).use { output ->
                 val buffer = ByteArray(64 * 1024)
                 while (true) {
                     val read = input.read(buffer)
                     if (read < 0) break
                     total += read
+                    session?.report(total, response.contentLength)
                     if (total > maxBytes) {
                         throw DownloadValidationException("下载内容超出安全体积上限")
                     }

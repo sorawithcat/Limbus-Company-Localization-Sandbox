@@ -10,8 +10,6 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.Process
-import android.os.SystemClock
-import android.provider.DocumentsContract
 import android.provider.Settings
 import android.util.Log
 import android.view.WindowManager
@@ -20,77 +18,33 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CutCornerShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.limbuszhcn.container.AndroidContainerRuntimeFactory
 import com.example.limbuszhcn.container.AndroidInstalledGameImporter
 import com.example.limbuszhcn.container.CachedPatchMetadata
 import com.example.limbuszhcn.container.ContainerPatchInstaller
 import com.example.limbuszhcn.container.ContainerStatus
-import com.example.limbuszhcn.container.GameImportRequest
 import com.example.limbuszhcn.container.GraphicsCompatPolicy
 import com.example.limbuszhcn.container.LocalContainerRuntime
 import com.example.limbuszhcn.container.LocalizeSnapshotExporter
 import com.example.limbuszhcn.container.MicrogContainerConfig
 import com.example.limbuszhcn.container.TranslationRedirectGate
-import com.example.limbuszhcn.gamefs.GameResourceTransfer
 import com.example.limbuszhcn.gamefs.PatchInstallSummary
 import com.example.limbuszhcn.ui.theme.LimbusZhCNTheme
 import com.example.limbuszhcn.update.ArchiveValidationException
@@ -98,12 +52,8 @@ import com.example.limbuszhcn.update.DownloadValidationException
 import com.example.limbuszhcn.update.TranslationHttpException
 import com.example.limbuszhcn.update.TranslationProtocolException
 import com.example.limbuszhcn.update.GeminiLangPackImporter
-import com.example.limbuszhcn.update.GitHubPackAssetMode
 import com.example.limbuszhcn.update.GitHubPackReleaseInfo
-import com.example.limbuszhcn.update.GitHubTranslationReleaseClient
 import com.example.limbuszhcn.update.IncrementalPatchUiState
-import com.example.limbuszhcn.update.InstallGitHubReleaseRequest
-import com.example.limbuszhcn.update.TranslationUpdateManager
 import com.example.limbuszhcn.update.LauncherSelfUpdateManager
 import com.example.limbuszhcn.update.LauncherSelfUpdatePolicy
 import com.example.limbuszhcn.update.LauncherUpdateRelease
@@ -111,13 +61,9 @@ import com.example.limbuszhcn.update.LauncherUpdateState
 import com.example.limbuszhcn.update.MultiSourceGitHubClient
 import com.example.limbuszhcn.update.TranslationSource
 import com.example.limbuszhcn.update.TranslationSourceCheckState
-import com.example.limbuszhcn.update.TranslationSourceKind
-import com.example.limbuszhcn.update.TranslationSourceLatestInfo
 import com.example.limbuszhcn.update.TranslationSourceStore
 import com.example.limbuszhcn.update.TranslationSourceUpdatePolicy
 import java.io.File
-import java.util.concurrent.FutureTask
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
@@ -146,31 +92,26 @@ class MainActivity : ComponentActivity() {
             filesDir.toPath().resolve("container-workspace")
         )
     }
+    private val gameInstaller by lazy { GameInstaller(applicationContext, containerRuntime) }
     private val deviceCompatibility by lazy { DeviceCompatibility(applicationContext) }
     private val translationCacheRoot by lazy { filesDir.toPath().resolve("translation-cache") }
     private val geminiImporter: GeminiLangPackImporter by lazy {
-        GeminiLangPackImporter(translationCacheRoot) {
-            installFullPack(translationSourceStore.selectedSource())
+        GeminiLangPackImporter(translationCacheRoot, stageForInstall = true) {
+            translations.installFullPack(translationSourceStore.selectedSource())
             requireNotNull(createInstaller().resolveActivePatchDirectory()) { "完整汉化包没装好，请重试。" }
         }
     }
-    private val launcherUpdateManager by lazy {
-        LauncherSelfUpdateManager(
-            applicationContext,
-            getSharedPreferences("limbus_settings", MODE_PRIVATE)
-        )
-    }
+    private val launcherUpdateManager by lazy { LauncherTasks.updater(applicationContext) }
     private val translationSourceStore by lazy {
         TranslationSourceStore(getSharedPreferences("limbus_settings", MODE_PRIVATE))
     }
-    private val multiSourceGitHubClient by lazy { MultiSourceGitHubClient() }
 
-    @Volatile
-    private var pendingGameRestartForNewIndex: Boolean = false
+    private var pendingGameRestartForNewIndex by LauncherTasks.restart
 
     @Volatile
     private var suppressPendingIconApplyOnNextStop: Boolean = false
 
+    private var taskIconSet = false
     private var onResumeGameStateRefresh: (() -> Unit)? = null
     private val gameStateRefreshSeq = AtomicLong(0L)
 
@@ -193,78 +134,12 @@ class MainActivity : ComponentActivity() {
     private fun createInstaller(): ContainerPatchInstaller =
         ContainerPatchInstaller(
             cacheRoot = translationCacheRoot,
-            storage = containerRuntime.storage()
+            storage = containerRuntime.storage(),
+            observeResources = true
         )
 
-    private data class FullPack(
-        val info: TranslationSourceLatestInfo,
-        val install: () -> PatchInstallSummary
-    )
-
-    private fun fetchFullPack(source: TranslationSource): FullPack {
-        if (source.kind == TranslationSourceKind.ZERO_ASSOCIATION) {
-            val release = GitHubTranslationReleaseClient(source.releaseUrl).fetchRelease()
-            val version = release.version.toString()
-            val info = TranslationSourceLatestInfo(
-                source.id, source.name, version, version, release.assetUrl.substringAfterLast('/')
-            )
-            return FullPack(info) {
-                val extraction = TranslationUpdateManager().installFromGitHub(
-                    InstallGitHubReleaseRequest(
-                        source.releaseUrl, translationCacheRoot.resolve("downloads"), translationCacheRoot.resolve("patch-cache")
-                    ), release
-                )
-                createInstaller().installOnlineUpdate(extraction, requireNotNull(extraction.archive), source.releaseUrl)
-            }
-        }
-        val release = multiSourceGitHubClient.fetchLatestPackRelease(source.releaseUrl, GitHubPackAssetMode.FULL)
-        val info = TranslationSourceLatestInfo(
-            source.id, source.name, release.tagName, release.normalizedVersion, release.assetName, release.publishedAt
-        )
-        return FullPack(info) {
-            val archive = multiSourceGitHubClient.downloadAsset(
-                release, translationCacheRoot.resolve("downloads")
-            ).file
-            val imported = geminiImporter.importFromArchiveFile(
-                archiveFile = archive.toFile(),
-                originalNameHint = release.assetName,
-                sourceLabel = "${source.name} 全量包",
-                allowIncrementalAutoMerge = false,
-                fallbackVersion = release.normalizedVersion
-            )
-            createInstaller().installOnlineUpdate(imported.extraction, archive, source.releaseUrl)
-        }
-    }
-
-    private fun installFullPack(source: TranslationSource): PatchInstallSummary = fetchFullPack(source).install()
-
-    private fun fetchPatch() = multiSourceGitHubClient.fetchLatestPackRelease(
-        TranslationSourceStore.MEOWPHISTO_RELEASES_URL, GitHubPackAssetMode.INCREMENTAL_PATCH
-    )
-
-    private fun installPatch(installer: ContainerPatchInstaller, release: GitHubPackReleaseInfo): PatchInstallSummary {
-        val base = requireNotNull(installer.resolveActivePatchDirectory()) { "完整汉化包没装好，请重试。" }
-        val archive = multiSourceGitHubClient.downloadAsset(release, translationCacheRoot.resolve("downloads")).file
-        val merged = geminiImporter.applyIncrementalPatchArchive(
-            archiveFile = archive.toFile(),
-            basePatchDir = base,
-            originalNameHint = release.assetName,
-            fallbackVersion = release.normalizedVersion,
-            sourceLabel = "MEOWPHISTO 增量补丁 (${release.tagName})"
-        )
-        return installer.installOnlineUpdate(merged.extraction, archive)
-    }
-
-    // 只在后台查询版本。超时后即使网络恢复，也不会在游戏运行时改写汉化文件。
-    private fun <T> checkInBackground(fetch: () -> T): FutureTask<T> =
-        FutureTask<T> { fetch() }.also { Thread(it).start() }
-
-    private fun <T> FutureTask<T>.awaitRelease(deadline: Long): T? = try {
-        get((deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L), TimeUnit.MILLISECONDS)
-    } catch (error: Exception) {
-        cancel(true)
-        PersistentDiagnosticLog.warn(TAG, "Translation update check failed", error.cause ?: error)
-        null
+    private val translations: TranslationUpdates by lazy {
+        TranslationUpdates(translationCacheRoot, geminiImporter, ::createInstaller)
     }
 
     private fun hasDropInStorageAccess(): Boolean =
@@ -310,11 +185,7 @@ class MainActivity : ComponentActivity() {
         launchContainerGameFromDebugIntent(intent)
         enableEdgeToEdge()
 
-        val dropInDir = runCatching {
-            geminiImporter.ensureDropInDirectory(applicationContext)
-        }.onFailure { error ->
-            PersistentDiagnosticLog.warn(TAG, "ensureDropInDirectory failed", error)
-        }.getOrElse { filesDir.resolve("DropIn_Lang_Pack").apply { mkdirs() } }
+        val dropInDir = filesDir.resolve("DropIn_Lang_Pack")
         val preferences = getSharedPreferences("limbus_settings", MODE_PRIVATE)
         preferences.edit()
             .remove(LEGACY_KEY_RELAY_BASE_URL)
@@ -322,24 +193,15 @@ class MainActivity : ComponentActivity() {
             .remove(LEGACY_KEY_TRANSLATION_CHANNEL)
             .apply()
         requestNotificationPermissionOnce(preferences)
-        runCatching { AppIconManager.reconcileAliasStates(applicationContext) }
-        val initialAppIcon = runCatching {
-            AppIconManager.selectedPreset(applicationContext)
-        }.getOrDefault(AppIconPreset.defaultPreset)
-        AppIconManager.applyTaskDescription(this, initialAppIcon)
-        LimbusZhCNApplication.clearLegacyNotificationShortcuts(applicationContext)
+        val initialAppIcon = AppIconPreset.defaultPreset
 
         setContent {
-            var containerStatus by remember { mutableStateOf(readContainerStatus()) }
-            var lastInstall by remember {
-                mutableStateOf(runCatching { createInstaller().activeInstallSummary() }.getOrNull())
-            }
-            var cachedMeta by remember {
-                mutableStateOf(runCatching { createInstaller().latestCachedPatchMetadata() }.getOrNull())
-            }
-            var fontStatus by remember {
-                mutableStateOf(runCatching { geminiImporter.describeActiveFont() }.getOrDefault("未检测"))
-            }
+            var loading by remember { mutableStateOf(true) }
+            var storageGiB by remember { mutableStateOf<Long?>(null) }
+            var containerStatus by remember { mutableStateOf(ContainerStatus(true, false, "")) }
+            var lastInstall by remember { mutableStateOf<PatchInstallSummary?>(null) }
+            var cachedMeta by remember { mutableStateOf<CachedPatchMetadata?>(null) }
+            var fontStatus by remember { mutableStateOf("") }
             var translationEnabled by remember {
                 mutableStateOf(preferences.getBoolean(KEY_TRANSLATION_ENABLED, true))
             }
@@ -356,12 +218,7 @@ class MainActivity : ComponentActivity() {
                 mutableStateOf(preferences.getBoolean(KEY_AUTO_CHECK_TRANSLATION_SOURCE, true))
             }
             var forceOpenGlEsEnabled by remember {
-                val saved = preferences.getBoolean(
-                    KEY_FORCE_OPENGL_ES,
-                    GraphicsCompatPolicy.isForceOpenGlEsEnabled(applicationContext)
-                )
-                runCatching { GraphicsCompatPolicy.setForceOpenGlEsEnabled(applicationContext, saved) }
-                mutableStateOf(saved)
+                mutableStateOf(preferences.getBoolean(KEY_FORCE_OPENGL_ES, false))
             }
             var translationSourceCheckState by remember {
                 mutableStateOf<TranslationSourceCheckState>(TranslationSourceCheckState.Idle)
@@ -379,12 +236,10 @@ class MainActivity : ComponentActivity() {
             var latestIncrementalRelease by remember {
                 mutableStateOf<GitHubPackReleaseInfo?>(null)
             }
-            var busy by remember { mutableStateOf(false) }
-            var busyMessage by remember { mutableStateOf("正在准备…") }
-            var gameRunning by remember {
-                mutableStateOf(runCatching { containerRuntime.isGameRunning() }.getOrDefault(false))
-            }
-            var resourceCancellation by remember { mutableStateOf<AtomicBoolean?>(null) }
+            var busy by LauncherTasks.busy
+            var busyMessage by LauncherTasks.stageState
+            var gameRunning by remember { mutableStateOf(false) }
+            var resourceCancellation by LauncherTasks.transfer
             var pendingDiagnosticArchive by remember { mutableStateOf<File?>(null) }
             var showPackSelectionDialog by remember { mutableStateOf(false) }
             var packToDelete by remember { mutableStateOf<CachedPatchMetadata?>(null) }
@@ -399,24 +254,16 @@ class MainActivity : ComponentActivity() {
             var selectedAppIcon by remember {
                 mutableStateOf(initialAppIcon)
             }
-            var launcherUpdateState by remember {
-                mutableStateOf<LauncherUpdateState>(LauncherUpdateState.Idle)
-            }
-            var latestAvailableRelease by remember {
-                mutableStateOf<LauncherUpdateRelease?>(null)
-            }
+            var launcherUpdateState by LauncherTasks.apkState
+            var latestAvailableRelease by LauncherTasks.apkRelease
             var acknowledgedUpdateKey by remember {
                 mutableStateOf(launcherUpdateManager.acknowledgedUpdateKey())
             }
-            var updateDownloadCancel by remember {
-                mutableStateOf<AtomicBoolean?>(null)
-            }
+            var updateDownloadCancel by LauncherTasks.apkCancel
             var pendingInstallApkFile by rememberSaveable {
                 mutableStateOf<File?>(null)
             }
-            var message by remember {
-                mutableStateOf("")
-            }
+            var message by LauncherTasks.message
 
             val showUpdateBadge = LauncherSelfUpdatePolicy.shouldShowReminderDot(
                 release = latestAvailableRelease,
@@ -424,7 +271,7 @@ class MainActivity : ComponentActivity() {
                 currentVersionCode = BuildConfig.VERSION_CODE.toLong(),
                 acknowledgedUpdateKey = acknowledgedUpdateKey
             )
-            val currentLocalTranslationVersion = cachedMeta?.version ?: lastInstall?.version
+            val currentLocalTranslationVersion = cachedMeta?.patchVersion ?: cachedMeta?.version ?: lastInstall?.version
             val hasBaseTranslationPack = cachedMeta != null
             var setupPending by remember { mutableStateOf(preferences.getBoolean(KEY_SETUP_PENDING, false)) }
             val installationRequired = setupPending || !containerStatus.gameImported || (translationEnabled && !hasBaseTranslationPack)
@@ -496,17 +343,6 @@ class MainActivity : ComponentActivity() {
                 openSystemInstaller(apkFile)
             }
 
-            fun offerLauncherUpdate() {
-                val ready = launcherUpdateState as? LauncherUpdateState.ReadyToInstall ?: return
-                if (busy || gameRunning || pendingInstallApkFile != null || !hasWindowFocus() ||
-                    !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) ||
-                    acknowledgedUpdateKey == ready.release.updateKey
-                ) return
-                acknowledgedUpdateKey = ready.release.updateKey
-                launcherUpdateManager.acknowledgeUpdate(ready.release.updateKey)
-                launchApkInstall(ready.apkFile)
-            }
-
             fun downloadLauncherUpdate(release: LauncherUpdateRelease, installNow: Boolean) {
                 if (updateDownloadCancel != null) return
                 val cancelFlag = AtomicBoolean(false)
@@ -540,7 +376,9 @@ class MainActivity : ComponentActivity() {
                             onSuccess = { apkFile ->
                                 launcherUpdateState = LauncherUpdateState.ReadyToInstall(release, apkFile)
                                 if (!cancelFlag.get()) {
-                                    if (installNow) launchApkInstall(apkFile) else offerLauncherUpdate()
+                                    if (installNow && !busy && !gameRunning && !isDestroyed &&
+                                        lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+                                    ) launchApkInstall(apkFile)
                                 }
                             },
                             onFailure = { error ->
@@ -625,10 +463,7 @@ class MainActivity : ComponentActivity() {
                 }
                 Thread {
                     val result = runCatching {
-                        multiSourceGitHubClient.fetchLatestPackRelease(
-                            releaseUrl = TranslationSourceStore.MEOWPHISTO_RELEASES_URL,
-                            mode = GitHubPackAssetMode.INCREMENTAL_PATCH
-                        )
+                        translations.fetchPatch()
                     }
                     runOnUiThread {
                         result.fold(
@@ -669,14 +504,14 @@ class MainActivity : ComponentActivity() {
                     translationSourceCheckState = TranslationSourceCheckState.Checking(source.id)
                 }
                 Thread {
-                    val result = runCatching { fetchFullPack(source).info }
+                    val result = runCatching { translations.fetchFullPack(source).info }
                     runOnUiThread {
                         if (selectedTranslationSource.id != source.id) {
                             return@runOnUiThread
                         }
                         result.fold(
                             onSuccess = { latest ->
-                                val localVer = cachedMeta?.version ?: lastInstall?.version
+                                val localVer = cachedMeta?.fullVersion ?: cachedMeta?.version ?: lastInstall?.version
                                 val newer = TranslationSourceUpdatePolicy.isRemoteVersionNewer(
                                     remoteVersionRaw = latest.normalizedVersion,
                                     localVersionRaw = localVer
@@ -709,12 +544,16 @@ class MainActivity : ComponentActivity() {
             }
 
             LaunchedEffect(Unit) {
-                Thread {
-                    runCatching {
-                        launcherUpdateManager.cleanupStaleUpdates(BuildConfig.VERSION_CODE.toLong())
-                    }
-                }.start()
-                checkLauncherUpdate(silent = true)
+                if (launcherUpdateState !is LauncherUpdateState.Downloading) {
+                    Thread {
+                        runCatching { launcherUpdateManager.cleanupStaleUpdates(BuildConfig.VERSION_CODE.toLong()) }
+                        runOnUiThread {
+                            if (!isDestroyed && launcherUpdateState !is LauncherUpdateState.ReadyToInstall) {
+                                checkLauncherUpdate(silent = true)
+                            }
+                        }
+                    }.start()
+                }
             }
 
             fun scheduleForegroundGameStateRecheck(refreshToken: Long) {
@@ -740,6 +579,7 @@ class MainActivity : ComponentActivity() {
             }
 
             fun syncUiSnapshots() {
+                val initial = loading
                 val refreshToken = gameStateRefreshSeq.incrementAndGet()
                 val installer = runCatching { createInstaller() }.getOrNull()
                 val status = readContainerStatus()
@@ -748,94 +588,91 @@ class MainActivity : ComponentActivity() {
                 val meta = runCatching { installer?.latestCachedPatchMetadata() }.getOrNull()
                 val font = runCatching { geminiImporter.describeActiveFont() }.getOrDefault("未检测")
                 val report = runCatching { deviceCompatibility.report() }.getOrNull()
-                val patches = runCatching { installer?.listInstalledPatches() }.getOrNull().orEmpty()
                 val access = hasDropInStorageAccess()
-                val candidates = runCatching { geminiImporter.listDropInCandidates(applicationContext) }.getOrNull().orEmpty()
+                val freeGiB = filesDir.usableSpace / (1024L * 1024 * 1024)
                 val directory = runCatching { geminiImporter.ensureDropInDirectory(applicationContext) }.getOrDefault(dropInDir)
                 val currentIcon = runCatching { AppIconManager.selectedPreset(applicationContext) }
                     .getOrDefault(AppIconPreset.defaultPreset)
                 runOnUiThread {
+                    if (refreshToken != gameStateRefreshSeq.get() || isDestroyed) return@runOnUiThread
+                    storageGiB = freeGiB
+                    loading = false
+                    setupPending = preferences.getBoolean(KEY_SETUP_PENDING, false)
+                    translationEnabled = preferences.getBoolean(KEY_TRANSLATION_ENABLED, true)
                     containerStatus = status
                     gameRunning = running
                     lastInstall = active
                     cachedMeta = meta
                     fontStatus = font
-                    installedPatches = patches
                     hasDropInAccess = access
-                    dropInCandidates = candidates
                     dropInPath = directory.absolutePath
-                    selectedAppIcon = currentIcon
+                    if (selectedAppIcon != currentIcon || !taskIconSet) {
+                        selectedAppIcon = currentIcon
+                        AppIconManager.applyTaskDescription(this@MainActivity, currentIcon)
+                        taskIconSet = true
+                    }
                     if (report != null) {
                         compatibilityReport = report
                     }
                 }
                 if (running) {
+                    if (initial && installer != null && active == null && meta != null &&
+                        preferences.getBoolean(KEY_TRANSLATION_ENABLED, true)
+                    ) LauncherTasks.watchResources(containerRuntime, installer)
                     scheduleForegroundGameStateRecheck(refreshToken)
                 }
             }
 
-            onResumeGameStateRefresh = {
-                val refreshToken = gameStateRefreshSeq.incrementAndGet()
+            fun refresh() {
                 Thread {
-                    val status = readContainerStatus()
-                    val running = runCatching {
-                        containerRuntime.isGameRunning()
-                    }.getOrDefault(false)
-                    val report = runCatching {
-                        deviceCompatibility.report()
-                    }.getOrNull()
-                    val access = hasDropInStorageAccess()
-                    val patches = runCatching { createInstaller().listInstalledPatches() }.getOrNull().orEmpty()
-                    val candidates = runCatching {
-                        geminiImporter.listDropInCandidates(applicationContext)
-                    }.getOrNull().orEmpty()
-                    val directory = runCatching { geminiImporter.ensureDropInDirectory(applicationContext) }.getOrDefault(dropInDir)
-                    val currentIcon = runCatching { AppIconManager.selectedPreset(applicationContext) }
-                        .getOrDefault(AppIconPreset.defaultPreset)
-                    runOnUiThread {
-                        if (refreshToken != gameStateRefreshSeq.get()) return@runOnUiThread
-                        containerStatus = status
-                        gameRunning = running
-                        offerLauncherUpdate()
-                        hasDropInAccess = access
-                        installedPatches = patches
-                        dropInCandidates = candidates
-                        dropInPath = directory.absolutePath
-                        selectedAppIcon = currentIcon
-                        if (report != null) {
-                            compatibilityReport = report
+                    synchronized(LauncherTasks.files) {
+                        if (loading && !busy && LauncherTasks.firstLoad.compareAndSet(true, false)) {
+                            runCatching { AppIconManager.reconcileAliasStates(applicationContext) }
+                            runCatching {
+                                LimbusZhCNApplication.clearLegacyNotificationShortcuts(applicationContext)
+                                val compat = preferences.getBoolean(KEY_FORCE_OPENGL_ES,
+                                    GraphicsCompatPolicy.isForceOpenGlEsEnabled(applicationContext))
+                                GraphicsCompatPolicy.setForceOpenGlEsEnabled(applicationContext, compat)
+                                runOnUiThread { forceOpenGlEsEnabled = compat }
+                            }
+                            runCatching {
+                                createInstaller().cleanupStaleUpdates()
+                                filesDir.resolve("container-imports").deleteRecursively()
+                            }.onFailure { PersistentDiagnosticLog.warn(TAG, "清理临时文件失败", it) }
                         }
-                    }
-                    if (running) {
-                        scheduleForegroundGameStateRecheck(refreshToken)
+                        syncUiSnapshots()
                     }
                 }.start()
             }
+            onResumeGameStateRefresh = { if (!busy && !loading) refresh() }
+            LaunchedEffect(LauncherTasks.revision) { refresh() }
+            LaunchedEffect(resourceCancellation) {
+                if (resourceCancellation != null) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
 
             fun runTask(progressMessage: String = "正在处理…", block: () -> String) {
-                if (busy) return
-                busy = true
-                busyMessage = progressMessage
-                message = progressMessage
-                PersistentDiagnosticLog.info(TAG, "Task started stage=$progressMessage")
+                if (!LauncherTasks.start(progressMessage)) return
+                gameStateRefreshSeq.incrementAndGet()
                 Thread {
-                    val result = runCatching(block).fold(
-                        onSuccess = { resultMessage ->
-                            PersistentDiagnosticLog.info(
-                                TAG,
-                                "Task completed stage=$progressMessage result=$resultMessage"
-                            )
-                            resultMessage
-                        },
-                        onFailure = { error ->
-                            PersistentDiagnosticLog.error(TAG, "Task failed stage=$progressMessage", error)
-                            error.userMessage()
+                    val result = runCatching {
+                        synchronized(LauncherTasks.files) {
+                            val installer = createInstaller()
+                            installer.cleanupStaleUpdates()
+                            try {
+                                block()
+                            } finally {
+                                runCatching { installer.cleanupStaleUpdates() }
+                                    .onFailure { PersistentDiagnosticLog.warn(TAG, "清理更新缓存失败", it) }
+                            }
                         }
-                    )
-                    syncUiSnapshots()
+                    }.getOrElse { error ->
+                        PersistentDiagnosticLog.error(TAG, "Task failed stage=$progressMessage", error)
+                        error.userMessage()
+                    }
                     runOnUiThread {
-                        busy = false
-                        message = result
+                        loading = true
+                        LauncherTasks.finish(result)
                     }
                 }.start()
             }
@@ -848,15 +685,14 @@ class MainActivity : ComponentActivity() {
 
             fun enableInstalledTranslation() {
                 pendingGameRestartForNewIndex = true
+                LauncherTasks.updateNote = ""
                 geminiImporter.rememberDropInSources(applicationContext)
                 preferences.edit().putBoolean(KEY_TRANSLATION_ENABLED, true).apply()
                 runOnUiThread { translationEnabled = true }
             }
 
             fun activateImport(imported: GeminiLangPackImporter.LocalImportResult): String {
-                val summary = createInstaller().activateRedirect(
-                    imported.extraction.outputDirectory, imported.extraction.manifest
-                )
+                val summary = createInstaller().installLocalPack(imported.extraction)
                 enableInstalledTranslation()
                 return installResultMessage(summary)
             }
@@ -955,177 +791,38 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            fun prepareGame(forceSync: Boolean = false): String {
-                val current = readContainerStatus()
-                val installedVersion = runCatching {
-                    AndroidInstalledGameImporter.installedVersionCode(packageManager)
-                }.getOrElse { error ->
-                    if (error is android.content.pm.PackageManager.NameNotFoundException) {
-                        error("手机上还没装《边狱公司》，请先从 Google Play 安装。")
-                    }
-                    throw error
-                }
-                val shouldSync = forceSync ||
-                    !current.gameImported ||
-                    current.importedVersionCode == null ||
-                    current.importedVersionCode != installedVersion ||
-                    current.requiresInstalledGameResync
-
-                if (!shouldSync) {
-                    return "游戏已是最新版本"
-                }
-
-                val installed = AndroidInstalledGameImporter(
-                    packageManager = packageManager,
-                    importDirectory = File(filesDir, "container-imports")
-                ).copyInstalledGame()
-                containerRuntime.importGame(
-                    GameImportRequest(
-                        splitApkPaths = installed.splitApkPaths,
-                        versionCode = installed.versionCode,
-                        source = "installed"
-                    )
-                )
-                // 容器已保存恢复用的分包，运行时使用手机上的正版 APK。
-                installed.splitApkPaths.forEach { File(it).delete() }
-                return "游戏已同步"
-            }
-
-            fun updateTranslation(
-                installer: ContainerPatchInstaller,
-                source: TranslationSource,
-                stage: (String) -> Unit
-            ): PatchInstallSummary? {
-                var version = installer.latestCachedPatchMetadata()?.version
-                val currentSource = installer.onlineSourceUrl()
-                if (version != null && (!autoCheckTranslationSourceEnabled || currentSource == null)) return null
-                val switching = !currentSource.isNullOrBlank() && currentSource != source.releaseUrl
-
-                stage(if (version == null) "正在安装「${source.name}」…" else "正在检查汉化更新…")
-                val deadline = SystemClock.elapsedRealtime() + 5_000L
-                val patchCheck = if (source.builtIn && autoCheckTranslationSourceEnabled) {
-                    checkInBackground { fetchPatch() }
-                } else null
-                val full = if (version == null) fetchFullPack(source)
-                    else checkInBackground { fetchFullPack(source) }.awaitRelease(deadline)
-                var installed: PatchInstallSummary? = null
-                if (full != null) {
-                    val remote = full.info.normalizedVersion
-                    if ((switching || TranslationSourceUpdatePolicy.isRemoteVersionNewer(remote, version)) &&
-                        installer.canReplaceWithOnlinePack(remote)
-                    ) {
-                        stage("正在安装「${source.name}」…")
-                        try {
-                            installed = full.install()
-                            version = installed.version
-                        } catch (error: Exception) {
-                            if (version == null) throw error
-                            PersistentDiagnosticLog.warn(TAG, "Full pack update failed", error)
-                        }
-                    }
-                    val local = version
-                    runOnUiThread {
-                        translationSourceCheckState = if (TranslationSourceUpdatePolicy.isRemoteVersionNewer(
-                                full.info.normalizedVersion, local
-                            )) TranslationSourceCheckState.UpdateAvailable(full.info, local)
-                            else TranslationSourceCheckState.UpToDate(full.info, local)
-                    }
-                }
-                if (switching && installed == null) return null
-                val patch = patchCheck?.awaitRelease(deadline) ?: return installed
-                runOnUiThread {
-                    latestIncrementalRelease = patch
-                    incrementalPatchState = IncrementalPatchUiState.Available(patch)
-                }
-                if (TranslationSourceUpdatePolicy.isRemoteVersionNewer(patch.normalizedVersion, version) &&
-                    installer.canReplaceWithOnlinePack(patch.normalizedVersion)
-                ) {
-                    stage("正在安装补丁…")
-                    try {
-                        installed = installPatch(installer, patch)
-                    } catch (error: Exception) {
-                        PersistentDiagnosticLog.warn(TAG, "Incremental patch update failed", error)
-                    }
-                }
-                return installed
-            }
+            fun prepareGame(forceSync: Boolean = false) =
+                gameInstaller.prepare(forceSync) { stage -> busyMessage = stage }
 
             fun prepareAndLaunchGame(action: GameAction): String {
-                val forceRestart = action == GameAction.RESTART || (gameRunning && containerStatus.requiresInstalledGameResync)
-                val startedAt = SystemClock.elapsedRealtime()
-                fun updateLaunchStage(stage: String) {
-                    val elapsedMillis = SystemClock.elapsedRealtime() - startedAt
-                    PersistentDiagnosticLog.info(
-                        TAG,
-                        "Launch preparation stage=$stage elapsedMs=$elapsedMillis forceRestart=$forceRestart"
-                    )
+                val launcher = GameLauncher(applicationContext, containerRuntime, gameInstaller, geminiImporter, translations)
+                launcher.prepare(
+                    installer = createInstaller(),
+                    restart = action == GameAction.RESTART || (gameRunning && containerStatus.requiresInstalledGameResync),
+                    enabled = translationEnabled,
+                    autoUpdate = autoCheckTranslationSourceEnabled,
+                    source = selectedTranslationSource
+                ) { full, patch ->
                     runOnUiThread {
-                        busyMessage = stage
-                        message = stage
+                        if (full != null) translationSourceCheckState = full
+                        if (patch != null) {
+                            latestIncrementalRelease = patch
+                            incrementalPatchState = IncrementalPatchUiState.Available(patch)
+                        }
                     }
                 }
-
-                var gameStopped = false
-                if (forceRestart && (gameRunning || containerStatus.gameImported)) {
-                    updateLaunchStage("正在关闭游戏…")
-                    containerRuntime.stopGameForResourceTransfer()
-                    gameStopped = true
-                }
-                updateLaunchStage("正在检查游戏版本…")
-                val prepared = prepareGame(forceSync = false)
-                val installer = createInstaller()
-
-                installer.cleanupStaleUpdates()
-                updateLaunchStage("正在查找汉化包…")
-                val droppedIn = if (translationEnabled) {
-                    geminiImporter.scanAutoImportSources(applicationContext)
-                } else null
-
-                var patchNote = ""
-                if (!translationEnabled) {
-                    updateLaunchStage("正在准备原版游戏…")
-                    if (installer.activeInstallSummary() != null) {
-                        installer.deactivateIndexOnly()
-                        pendingGameRestartForNewIndex = true
-                    }
-                    patchNote = "纯净官方原版模式"
-                } else if (droppedIn != null) {
-                    updateLaunchStage("正在安装汉化包…")
-                    patchNote = activateImport(droppedIn)
-                } else {
-                    val updated = updateTranslation(installer, selectedTranslationSource, ::updateLaunchStage)
-                    if (updated != null) {
-                        pendingGameRestartForNewIndex = true
-                        patchNote = installResultMessage(updated)
-                    } else if (installer.shouldRecompileForCurrentResources()) {
-                        updateLaunchStage("正在应用汉化…")
-                        val summary = installer.refreshActiveRedirects()
-                        if (summary.indexActivated) pendingGameRestartForNewIndex = true
-                        patchNote = installResultMessage(summary)
-                    }
-                }
-
                 if (action == GameAction.INSTALL) {
                     preferences.edit().remove(KEY_SETUP_PENDING).apply()
                     runOnUiThread { setupPending = false }
                     return "安装好了，点「启动游戏」就能玩。"
                 }
-
-                if (!gameStopped && pendingGameRestartForNewIndex && containerRuntime.isGameRunning()) {
-                    containerRuntime.stopGameForResourceTransfer()
-                }
-                pendingGameRestartForNewIndex = false
-
-                updateLaunchStage("正在启动游戏…")
                 suppressPendingIconApplyOnNextStop = true
                 try {
-                    containerRuntime.launchGame()
+                    launcher.start(createInstaller(), translationEnabled)
                 } catch (error: Throwable) {
                     suppressPendingIconApplyOnNextStop = false
                     throw error
                 }
-                val elapsedMillis = SystemClock.elapsedRealtime() - startedAt
-                PersistentDiagnosticLog.info(TAG, "Launch ready: $prepared, $patchNote, elapsedMs=$elapsedMillis")
                 return ""
             }
 
@@ -1143,15 +840,14 @@ class MainActivity : ComponentActivity() {
                         runTask("正在准备游戏…") { prepareAndLaunchGame(action) }
                     }
                     GameAction.SYNC -> runTask("正在同步游戏…") {
-                        val prepared = prepareGame(forceSync = true)
-                        if (containerRuntime.isGameRunning()) containerRuntime.stopGameForResourceTransfer()
-                        prepared
+                        prepareGame(forceSync = true)
                     }
                     GameAction.FULL -> {
                         acknowledgeTranslationUpdateKeys(pendingTranslationReminderKeys)
                         runTask("正在安装「${source.name}」…") {
                             prepareGame()
-                            val summary = installFullPack(source)
+                            busyMessage = "正在下载「${source.name}」…"
+                            val summary = translations.installFullPack(source)
                             enableInstalledTranslation()
                             runOnUiThread {
                                 val currentCheck = translationSourceCheckState
@@ -1169,7 +865,7 @@ class MainActivity : ComponentActivity() {
                     }
                     GameAction.INCREMENTAL -> runTask("正在检查补丁…") {
                         prepareGame()
-                        val release = fetchPatch()
+                        val release = translations.fetchPatch()
                         runOnUiThread {
                             latestIncrementalRelease = release
                             incrementalPatchState = IncrementalPatchUiState.Available(release)
@@ -1177,7 +873,7 @@ class MainActivity : ComponentActivity() {
                         val installer = createInstaller()
                         if (installer.resolveActivePatchDirectory() == null) {
                             runOnUiThread { busyMessage = "正在安装「${source.name}」…" }
-                            installFullPack(source)
+                            translations.installFullPack(source)
                         }
                         val localVersion = installer.latestCachedPatchMetadata()?.version
                         if (!TranslationSourceUpdatePolicy.isRemoteVersionNewer(release.normalizedVersion, localVersion)) {
@@ -1188,7 +884,7 @@ class MainActivity : ComponentActivity() {
                             return@runTask "当前版本不用装这个补丁。"
                         }
                         runOnUiThread { busyMessage = "正在安装补丁…" }
-                        val summary = installPatch(installer, release)
+                        val summary = translations.installPatch(installer, release)
                         enableInstalledTranslation()
                         installResultMessage(summary)
                     }
@@ -1205,7 +901,7 @@ class MainActivity : ComponentActivity() {
             }
 
             fun requestGameAction(action: GameAction) {
-                if (busy || pendingGameAction != null) return
+                if (loading || busy || pendingGameAction != null) return
                 try {
                     AndroidInstalledGameImporter.installedVersionCode(packageManager)
                     executeGameAction(action)
@@ -1224,94 +920,13 @@ class MainActivity : ComponentActivity() {
             }
 
             fun runResourceTransfer(uri: Uri, exporting: Boolean) {
+                if (busy || loading) return
                 val cancellation = AtomicBoolean(false)
                 resourceCancellation = cancellation
-                busy = true
-                busyMessage = if (exporting) "正在准备导出…" else "正在准备导入…"
-                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                Thread {
-                    PersistentDiagnosticLog.info(
-                        TAG,
-                        "Starting resource transfer exporting=$exporting uri=$uri"
-                    )
-                    val result = runCatching {
-                        if (!exporting) {
-                            runOnUiThread { busyMessage = "正在同步游戏…" }
-                            prepareGame()
-                        }
-                        val status = readContainerStatus()
-                        require(status.gameImported) { "请先同步游戏。" }
-                        runOnUiThread { busyMessage = "正在关闭游戏…" }
-                        containerRuntime.stopGameForResourceTransfer()
-                        runOnUiThread {
-                            busyMessage = if (exporting) "正在查找游戏资源…" else "正在检查备份…"
-                        }
-                        val transfer = GameResourceTransfer(
-                            storage = containerRuntime.storage(),
-                            stagingRoot = filesDir.toPath().resolve("resource-transfers"),
-                            gameVersion = requireNotNull(status.importedVersionCode) { "游戏版本未知，请先重新同步游戏" },
-                            cancelled = cancellation::get,
-                            progress = { update ->
-                                runOnUiThread {
-                                    busyMessage = if (update.phase == "正在合并资源") {
-                                        "正在导入 ${update.bytes} / ${update.total} 个文件"
-                                    } else {
-                                        val action = if (exporting) "正在导出" else "正在检查备份"
-                                        "$action ${update.bytes / (1024 * 1024)} / ${update.total / (1024 * 1024)} MB"
-                                    }
-                                }
-                            }
-                        )
-                        if (exporting) {
-                            try {
-                                contentResolver.openOutputStream(uri, "w").use { output ->
-                                    transfer.exportResources(requireNotNull(output) { "无法打开所选保存位置" })
-                                }
-                            } catch (error: Throwable) {
-                                runCatching { DocumentsContract.deleteDocument(contentResolver, uri) }
-                                throw error
-                            }
-                        } else {
-                            contentResolver.openInputStream(uri).use { input ->
-                                transfer.importResources(requireNotNull(input) { "打不开这份备份。" })
-                            }
-                        }
-                    }.onSuccess { summary ->
-                        PersistentDiagnosticLog.info(
-                            TAG,
-                            "Resource transfer finished exporting=$exporting files=${summary.files} " +
-                                "bytes=${summary.bytes} keptExisting=${summary.keptExisting} " +
-                                "sourceVersion=${summary.sourceVersion}"
-                        )
-                    }.onFailure { error ->
-                        if (error is java.util.concurrent.CancellationException) {
-                            PersistentDiagnosticLog.warn(
-                                TAG,
-                                "Resource transfer cancelled exporting=$exporting",
-                                error
-                            )
-                        } else {
-                            PersistentDiagnosticLog.error(
-                                TAG,
-                                "Resource transfer failed exporting=$exporting",
-                                error
-                            )
-                        }
-                    }
-                    syncUiSnapshots()
-                    runOnUiThread {
-                        resourceCancellation = null
-                        busy = false
-                        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                        message = result.fold(
-                            onSuccess = {
-                                if (exporting) "游戏资源已导出" else
-                                    "已导入游戏资源，原有文件已保留。"
-                            },
-                            onFailure = { error -> error.userMessage() }
-                        )
-                    }
-                }.start()
+                runTask(if (exporting) "正在准备导出…" else "正在准备导入…") {
+                    LauncherTasks.stopWatching()
+                    ResourceManager(applicationContext, containerRuntime, gameInstaller).transfer(uri, exporting, cancellation)
+                }
             }
 
             val createResourceDocument = rememberLauncherForActivityResult(
@@ -1387,6 +1002,8 @@ class MainActivity : ComponentActivity() {
                     busyMessage = busyMessage,
                     gameRunning = gameRunning,
                     restartForTranslation = pendingGameRestartForNewIndex,
+                    loading = loading,
+                    storageGiB = storageGiB,
                     message = message,
                     onMessageShown = { message = "" },
                     hasDropInAccess = hasDropInAccess,
@@ -1400,6 +1017,7 @@ class MainActivity : ComponentActivity() {
                             val installer = createInstaller()
                             pendingGameRestartForNewIndex = true
                             if (!enabled) {
+                                LauncherTasks.stopWatching()
                                 installer.deactivateIndexOnly()
                                 "汉化已关闭，已安装的汉化包会保留。"
                             } else {
@@ -1407,7 +1025,7 @@ class MainActivity : ComponentActivity() {
                                     val summary = installer.refreshActiveRedirects()
                                     installResultMessage(summary)
                                 } else {
-                                    installResultMessage(installFullPack(selectedTranslationSource))
+                                    installResultMessage(translations.installFullPack(selectedTranslationSource))
                                 }
                             }
                         }
@@ -1442,6 +1060,7 @@ class MainActivity : ComponentActivity() {
                     },
                     onScanDropInAndRefreshClick = ::requestDropInInstall,
                     onLaunchGameClick = {
+                        if (loading || busy) return@LimbusPeScreenRedesign
                         if (installationRequired) {
                             requestGameAction(GameAction.INSTALL)
                         } else if (gameRunning && !pendingGameRestartForNewIndex && !containerStatus.requiresInstalledGameResync) {
@@ -1727,6 +1346,7 @@ class MainActivity : ComponentActivity() {
                                     runTask("正在删除汉化包…") {
                                         check(createInstaller().deleteInstalledPatch(toDel.version)) { "没能删掉汉化包，请重试。" }
                                         if (toDel.isActive) {
+                                            LauncherTasks.stopWatching()
                                             pendingGameRestartForNewIndex = true
                                             preferences.edit().putBoolean(KEY_TRANSLATION_ENABLED, false).apply()
                                             runOnUiThread { translationEnabled = false }
@@ -1892,17 +1512,7 @@ class MainActivity : ComponentActivity() {
             runCatching {
                 configureMicrogFromDebugIntent(intent)
                 if (intent.getBooleanExtra(EXTRA_SYNC_INSTALLED_GAME, false)) {
-                    val installed = AndroidInstalledGameImporter(
-                        packageManager = packageManager,
-                        importDirectory = File(filesDir, "container-imports")
-                    ).copyInstalledGame()
-                    containerRuntime.importGame(
-                        GameImportRequest(
-                            splitApkPaths = installed.splitApkPaths,
-                            versionCode = installed.versionCode,
-                            source = "installed"
-                        )
-                    )
+                    gameInstaller.prepare(forceSync = true)
                 }
                 if (intent.getBooleanExtra(EXTRA_EXPORT_LOCALIZE_SNAPSHOT, false)) {
                     val storage = containerRuntime.storage()
@@ -2051,435 +1661,6 @@ private fun ContainerStatus.withInstalledVersion(installedVersionCode: Long?): C
     return copy(
         requiresInstalledGameResync = true,
         message = "宿主机 Google Play 已更新至 v$installedVersionCode（容器记录 v$importedVersionCode），点击启动将自动无损同步"
-    )
-}
-
-@Composable
-private fun LimbusPeScreen(
-    containerStatus: ContainerStatus,
-    lastInstall: PatchInstallSummary?,
-    cachedMeta: CachedPatchMetadata?,
-    fontStatus: String,
-    dropInPath: String,
-    translationEnabled: Boolean,
-    compatibilityReport: DeviceCompatibilityReport,
-    githubReleaseUrl: String,
-    busy: Boolean,
-    busyMessage: String,
-    gameRunning: Boolean,
-    message: String,
-    onCancelTask: (() -> Unit)?,
-    onToggleTranslationEnabled: (Boolean) -> Unit,
-    onImportArchiveClick: () -> Unit,
-    onImportFolderClick: () -> Unit,
-    onScanDropInAndRefreshClick: () -> Unit,
-    onLaunchGameClick: () -> Unit,
-    onRestartGameClick: () -> Unit,
-    onOpenCompatibilitySettings: () -> Unit,
-    onSyncInstalledGame: () -> Unit,
-    onGithubReleaseUrlChange: (String) -> Unit,
-    onPullFromGithubClick: () -> Unit,
-    onExportResources: () -> Unit,
-    onImportResources: () -> Unit,
-    onExportDebugLogs: () -> Unit
-) {
-    var advancedExpanded by remember { mutableStateOf(false) }
-
-    val versionDisplay = when {
-        lastInstall != null -> "v${lastInstall.version}（已激活）"
-        cachedMeta != null -> "v${cachedMeta.version}（已导入待下载游戏资源）"
-        else -> "尚未导入"
-    }
-    val jsonCountDisplay = when {
-        lastInstall != null -> "${lastInstall.availableSourceFiles} / ${lastInstall.candidateSourceFiles} 个文件"
-        cachedMeta != null -> "${cachedMeta.jsonFileCount} 个文件（已缓存）"
-        else -> "0 个文件"
-    }
-
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surface)
-                    .statusBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 14.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Image(
-                        painter = painterResource(AppIconPreset.defaultPreset.iconRes),
-                        contentDescription = null,
-                        modifier = Modifier.size(48.dp)
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            "边狱公司",
-                            color = MaterialTheme.colorScheme.onSurface,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            "VirtualApp 完整容器 · AppSealing 适配 · 内置 microG 直登",
-                            color = MaterialTheme.colorScheme.secondary,
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                }
-            }
-        },
-        bottomBar = {
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 8.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    val launchLabel = if (gameRunning) {
-                        "返回游戏"
-                    } else {
-                        when {
-                            !translationEnabled -> "启动《边狱公司》（纯净原版模式）"
-                            lastInstall?.indexActivated == true ->
-                                "启动《边狱公司》（汉化 v${lastInstall.version} 挂载中）"
-                            cachedMeta != null -> "进入《边狱公司》"
-                            else -> "一键安装"
-                        }
-                    }
-                    Button(
-                        onClick = onLaunchGameClick,
-                        enabled = !busy,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(54.dp)
-                    ) {
-                        Text(launchLabel, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    }
-                    if (gameRunning) {
-                        OutlinedButton(
-                            onClick = onRestartGameClick,
-                            enabled = !busy,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(46.dp)
-                        ) {
-                            Text(
-                                "重新启动并校验",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    ) { innerPadding ->
-        if (busy) {
-            BusyDialog(message = busyMessage, onCancel = onCancelTask)
-        }
-        Column(
-            modifier = Modifier
-                .padding(innerPadding)
-                .padding(horizontal = 16.dp, vertical = 12.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            // 卡片 1：沙箱与 Google 直登状态
-            SectionCard(
-                title = "1. 虚拟容器与 Google 直登环境",
-                badge = if (containerStatus.gameImported) "已就绪" else "首次启动自动同步"
-            ) {
-                StatusLine("VirtualApp 引擎", if (containerStatus.available) "arm64-v8a 已就绪 (AppSealing 兼容)" else "不可用")
-                StatusLine(
-                    "正版游戏同步",
-                    if (containerStatus.gameImported) {
-                        "v${containerStatus.importedVersionCode ?: "?"} (${containerStatus.importedSplits} 个 split)"
-                    } else {
-                        "点击底部启动将自动关联宿主机正版"
-                    }
-                )
-                StatusLine("Google 账号直登", "内置 microG + FakeStore 自动挂载")
-                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-                Text(
-                    text = message,
-                    color = Color(0xFF81C784),
-                    style = MaterialTheme.typography.bodySmall
-                )
-            }
-
-            // 卡片 2：vivo / OriginOS 后台兼容
-            SectionCard(
-                title = "2. 机型兼容与后台保活",
-                badge = compatibilityReport.statusLabel
-            ) {
-                Text(
-                    "${compatibilityReport.deviceLabel} · ${compatibilityReport.androidLabel}",
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                Text(
-                    "为避免 Google 登录跳转 microG 或认证返回游戏时被系统拦截导致黑屏，建议允许本应用的「自启动」「后台高耗电」「关联启动」与「后台弹出界面」。",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall
-                )
-                OutlinedButton(
-                    onClick = onOpenCompatibilitySettings,
-                    enabled = !busy,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("打开后台运行与自启动设置")
-                }
-            }
-
-            // 卡片 3：中文汉化包与字体
-            SectionCard(
-                title = "3. 中文汉化包与字体",
-                badge = if (translationEnabled) "汉化开启" else "原版直连"
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "启用运行时汉化与中文字体注入",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Switch(
-                        checked = translationEnabled,
-                        onCheckedChange = onToggleTranslationEnabled,
-                        enabled = !busy
-                    )
-                }
-
-                StatusLine("当前汉化版本", versionDisplay)
-                StatusLine("本地化 JSON 统计", jsonCountDisplay)
-                StatusLine("原生 TTF 字体检测", fontStatus)
-
-                if (!cachedMeta?.notice.isNullOrBlank()) {
-                    Text(
-                        text = cachedMeta!!.notice,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-
-                Text(
-                    text = "自动热投递路径: $dropInPath",
-                    color = Color(0xFF81C784),
-                    style = MaterialTheme.typography.bodySmall
-                )
-                Text(
-                    text = "提示：运行时会自动锁定游戏日语槽位并按需生成 4096×4096 黑边 SDF 中文图集，无需改动原版校验文件。",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall
-                )
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Button(
-                        onClick = onImportArchiveClick,
-                        enabled = !busy,
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("导入 .zip/.7z")
-                    }
-                    OutlinedButton(
-                        onClick = onImportFolderClick,
-                        enabled = !busy,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("导入文件夹")
-                    }
-                }
-
-                OutlinedButton(
-                    onClick = onScanDropInAndRefreshClick,
-                    enabled = !busy,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("一键安装热投递汉化包")
-                }
-            }
-
-            OutlinedButton(
-                onClick = onExportDebugLogs,
-                enabled = !busy,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("遇到闪退？一键导出运行诊断包（ZIP）")
-            }
-
-            // 折叠高级区：游戏同步、资源备份迁出迁入、在线拉取与诊断包
-            TextButton(
-                onClick = { advancedExpanded = !advancedExpanded },
-                enabled = !busy,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(if (advancedExpanded) "收起高级维护与资源备份选项" else "展开高级维护与资源备份选项")
-            }
-
-            if (advancedExpanded) {
-                SectionCard(title = "4. 容器维护、资源迁移与诊断", badge = "高级选项") {
-                    OutlinedButton(
-                        onClick = onSyncInstalledGame,
-                        enabled = !busy,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("一键同步正版游戏与 microG")
-                    }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-                    Text("容器内游戏热更资源备份（换机免重下十几 GB 数据）", style = MaterialTheme.typography.titleSmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        OutlinedButton(
-                            onClick = onExportResources,
-                            enabled = containerStatus.gameImported && !busy,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("迁出资源 ZIP")
-                        }
-                        OutlinedButton(
-                            onClick = onImportResources,
-                            enabled = !busy,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("迁入资源 ZIP")
-                        }
-                    }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-                    Text("可选：从兼容 GitHub Releases 在线拉取汉化", style = MaterialTheme.typography.titleSmall)
-                    OutlinedTextField(
-                        value = githubReleaseUrl,
-                        onValueChange = onGithubReleaseUrlChange,
-                        label = { Text("GitHub Releases 地址") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedButton(
-                        onClick = onPullFromGithubClick,
-                        enabled = !busy,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("一键安装最新全量包")
-                    }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-                    OutlinedButton(
-                        onClick = onExportDebugLogs,
-                        enabled = !busy,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("导出脱敏运行诊断包（ZIP）")
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-        }
-    }
-}
-
-@Composable
-private fun SectionCard(
-    title: String,
-    badge: String,
-    content: @Composable ColumnScope.() -> Unit
-) {
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = title,
-                    color = MaterialTheme.colorScheme.secondary,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = badge,
-                    color = MaterialTheme.colorScheme.primary,
-                    style = MaterialTheme.typography.labelMedium
-                )
-            }
-            content()
-        }
-    }
-}
-
-@Composable
-private fun StatusLine(label: String, value: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = label,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.bodySmall
-        )
-        Text(
-            text = value,
-            color = MaterialTheme.colorScheme.onSurface,
-            style = MaterialTheme.typography.bodySmall,
-            fontWeight = FontWeight.Medium
-        )
-    }
-}
-
-@Composable
-private fun BusyDialog(message: String, onCancel: (() -> Unit)? = null) {
-    AlertDialog(
-        onDismissRequest = {},
-        confirmButton = {
-            if (onCancel != null) {
-                TextButton(onClick = onCancel) {
-                    Text("取消迁移")
-                }
-            }
-        },
-        title = { Text("正在处理") },
-        text = {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                CircularProgressIndicator(modifier = Modifier.size(28.dp))
-                Text(message, style = MaterialTheme.typography.bodyMedium)
-            }
-        }
     )
 }
 

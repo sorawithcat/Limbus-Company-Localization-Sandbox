@@ -103,7 +103,7 @@ class VirtualAppContainerRuntime(
                     } else {
                         "; VirtualApp 引擎已打包"
                     },
-                    requiresInstalledGameResync = requiresSourceResync
+                    requiresInstalledGameResync = local.requiresInstalledGameResync || requiresSourceResync
                 )
             }.getOrElse { error ->
                 val cause = (error as? java.lang.reflect.InvocationTargetException)?.targetException ?: error
@@ -128,7 +128,7 @@ class VirtualAppContainerRuntime(
      * @return 实际导入的包名、split 数量与版本信息。
      */
     override fun importGame(request: GameImportRequest): GameImportResult {
-        val localResult = fallback.importGame(request)
+        fallback.beginSync()
         bridge.requireAvailable()
         val useInstalledSource = request.source == "installed"
         // Keep VirtualApp game data/storage intact: post-login resources are large
@@ -147,7 +147,7 @@ class VirtualAppContainerRuntime(
         val packageName = result.packageName ?: LocalContainerRuntime.GAME_PACKAGE
         val nativeLibs = bridge.installNativeLibraries(packageName, request.splitApkPaths)
         Log.i(TAG, "importGame installed native libs count=$nativeLibs package=$packageName")
-        return localResult.copy(packageName = packageName)
+        return fallback.importGame(request).copy(packageName = packageName)
     }
 
     /**
@@ -668,17 +668,24 @@ private class VirtualAppReflectionBridge(
         val libDir = environment
             .getMethod("getAppLibDirectory", String::class.java)
             .invoke(null, packageName) as File
-        if (!libDir.exists() && !libDir.mkdirs()) {
-            throw ContainerRuntimeUnavailableException("无法创建容器 native lib 目录: ${libDir.absolutePath}")
-        }
-        libDir.listFiles()
-            ?.filter { it.isFile && it.name.endsWith(".so") }
-            ?.forEach { file ->
-                if (!file.delete()) {
-                    Log.w(TAG, "installNativeLibraries failed to delete stale lib=${file.absolutePath}")
-                }
+        recoverDirectory(libDir)
+        val staged = File(libDir.parentFile, ".${libDir.name}.installing")
+        staged.deleteRecursively()
+        check(staged.mkdirs()) { "无法准备游戏运行库。" }
+        try {
+            val count = extractLibraries(staged, apkPaths)
+            if (packageName == LocalContainerRuntime.GAME_PACKAGE) {
+                check(count > 0 && staged.resolve("libil2cpp.so").length() > 0 &&
+                    staged.resolve("libmain.so").length() > 0) { "游戏运行库不完整，请检查正版游戏后重试。" }
             }
+            replaceDirectory(staged, libDir)
+            return count
+        } finally {
+            staged.deleteRecursively()
+        }
+    }
 
+    private fun extractLibraries(libDir: File, apkPaths: List<String>): Int {
         var count = 0
         apkPaths.forEach { rawPath ->
             val apk = File(rawPath)
@@ -742,7 +749,7 @@ private class VirtualAppReflectionBridge(
             val libDir = environment
                 .getMethod("getAppLibDirectory", String::class.java)
                 .invoke(null, packageName) as File
-            libDir.resolve("libil2cpp.so").isFile || libDir.resolve("libmain.so").isFile
+            libDir.resolve("libil2cpp.so").length() > 0 && libDir.resolve("libmain.so").length() > 0
         }.getOrDefault(true)
         if (!hasExtractedNativeLibs) {
             Log.w(TAG, "Container native libs missing for package=$packageName; forcing resync")

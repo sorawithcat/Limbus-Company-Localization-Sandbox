@@ -467,7 +467,10 @@ public class VAppManagerService extends IAppManager.Stub {
                 return InstallResult.makeFailure("64bit engine not installed.");
             }
         }
-        NativeLibraryHelperCompat.copyNativeBinaries(packageFile, VEnvironment.getAppLibDirectory(pkg.packageName), soMap);
+        // 游戏的运行库可能在分包中，宿主收齐后一次替换，避免单独解压 base.apk 覆盖旧库。
+        if (!"com.ProjectMoon.LimbusCompany".equals(pkg.packageName)) {
+            NativeLibraryHelperCompat.copyNativeBinaries(packageFile, VEnvironment.getAppLibDirectory(pkg.packageName), soMap);
+        }
 
         if (!useSourceLocationApk) {
             //old apk

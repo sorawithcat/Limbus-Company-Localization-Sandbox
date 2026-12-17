@@ -38,9 +38,11 @@ import kotlin.io.path.outputStream
  */
 class GeminiLangPackImporter(
     private val cacheRoot: Path,
+    private val stageForInstall: Boolean = false,
     private val installMissingBase: (() -> Path)? = null
 ) {
     private val patchCacheRoot: Path = cacheRoot.resolve("patch-cache")
+    private val outputRoot = if (stageForInstall) cacheRoot.resolve("incoming") else patchCacheRoot
     private val runtimeFontDir: Path = cacheRoot.resolve("runtime-font")
 
     data class LocalImportResult(
@@ -378,7 +380,7 @@ class GeminiLangPackImporter(
                 continue
             }
             // 一次只采用最新的有效包。保留公共目录原件，后续启动也不再逐个回装更早的文件。
-            prefs.edit().putStringSet(KEY_DROP_IN_SOURCES, candidates.values.toSet()).apply()
+            if (!stageForInstall) prefs.edit().putStringSet(KEY_DROP_IN_SOURCES, candidates.values.toSet()).apply()
             return imported
         }
 
@@ -442,13 +444,19 @@ class GeminiLangPackImporter(
                         "检测到增量补丁包（仅含 $candidateJsonCount 个本地化文件），请先导入全量汉化底包后再叠加增量更新"
                     )
                 }
-                return mergeStrippedIncrementalFiles(
-                    strippedFiles = strippedFiles,
-                    basePatchDir = base,
-                    fallbackVersion = extractVersionHintFromName(nameHint),
-                    fallbackNotice = null,
-                    sourceLabel = "$sourceLabel（增量叠加）"
-                )
+                val copy = if (stageForInstall) Files.createTempDirectory(cacheRoot, "patch-merge-") else base
+                try {
+                    if (stageForInstall) base.toFile().copyRecursively(copy.toFile())
+                    return mergeStrippedIncrementalFiles(
+                        strippedFiles = strippedFiles,
+                        basePatchDir = copy,
+                        fallbackVersion = extractVersionHintFromName(nameHint),
+                        fallbackNotice = null,
+                        sourceLabel = "$sourceLabel（增量叠加）"
+                    )
+                } finally {
+                    if (stageForInstall) deleteQuietly(copy)
+                }
             }
         }
 
@@ -468,26 +476,15 @@ class GeminiLangPackImporter(
         val fontEntry = selectBestFontEntry(strippedFiles)
         var customFontInstalled = false
         var customFontName = ""
-        if (fontEntry != null) {
-            val fontSize = Files.size(fontEntry.value)
-            if (fontSize > 100 * 1024L) {
-                runtimeFontDir.createDirectories()
-                val tmpFont = runtimeFontDir.resolve("$CUSTOM_FONT_FILE_NAME.tmp")
-                val finalFont = runtimeFontDir.resolve(CUSTOM_FONT_FILE_NAME)
-                Files.copy(fontEntry.value, tmpFont, StandardCopyOption.REPLACE_EXISTING)
-                Files.move(tmpFont, finalFont, StandardCopyOption.REPLACE_EXISTING)
+        outputRoot.createDirectories()
+        val tempPatchDir = Files.createTempDirectory(cacheRoot, "local-import-")
+        val finalPatchDir = outputRoot.resolve(effectiveVersion)
+        try {
+            if (fontEntry != null && Files.size(fontEntry.value) > 100 * 1024L) {
+                Files.copy(fontEntry.value, tempPatchDir.resolve(CUSTOM_FONT_FILE_NAME))
                 customFontInstalled = true
                 customFontName = fontEntry.key
             }
-        }
-
-        // 3. 收集并规范化全部本地化 JSON 文件
-        patchCacheRoot.createDirectories()
-        val tempPatchDir = patchCacheRoot.resolve("$effectiveVersion.tmp")
-        val finalPatchDir = patchCacheRoot.resolve(effectiveVersion)
-        resetDirectory(tempPatchDir)
-
-        try {
             if (versionEntry != null) {
                 val infoDest = tempPatchDir.resolve("info/version.json")
                 infoDest.parent.createDirectories()
@@ -557,10 +554,12 @@ class GeminiLangPackImporter(
                 metaProps.store(out, "Limbus local pack metadata")
             }
 
-            if (finalPatchDir.exists()) {
-                deleteQuietly(finalPatchDir)
+            com.example.limbuszhcn.container.replaceDirectory(tempPatchDir.toFile(), finalPatchDir.toFile())
+            if (!stageForInstall && customFontInstalled) {
+                runtimeFontDir.createDirectories()
+                Files.copy(finalPatchDir.resolve(CUSTOM_FONT_FILE_NAME),
+                    runtimeFontDir.resolve(CUSTOM_FONT_FILE_NAME), StandardCopyOption.REPLACE_EXISTING)
             }
-            Files.move(tempPatchDir, finalPatchDir, StandardCopyOption.REPLACE_EXISTING)
 
             val extraction = ExtractionResult(outputDirectory = finalPatchDir, manifest = manifest)
             return LocalImportResult(
@@ -819,16 +818,13 @@ class GeminiLangPackImporter(
 
         // 若版本号步进且与原目录名不同，同步原子重命名目录并更新 pinned_patch.name，确保切包/删包一致
         var finalDir = basePatchDir
-        val desiredDir = patchCacheRoot.resolve(effectiveVersion)
+        val desiredDir = outputRoot.createDirectories().resolve(effectiveVersion)
         if (desiredDir.toAbsolutePath().normalize() != basePatchDir.toAbsolutePath().normalize()) {
-            if (desiredDir.exists()) {
-                deleteQuietly(desiredDir)
-            }
-            Files.move(basePatchDir, desiredDir, StandardCopyOption.REPLACE_EXISTING)
+            com.example.limbuszhcn.container.replaceDirectory(basePatchDir.toFile(), desiredDir.toFile())
             finalDir = desiredDir
         }
         // 在线包等索引安装完成后再切换。
-        if (!online) {
+        if (!online && !stageForInstall) {
             Files.write(cacheRoot.resolve(PINNED_PATCH_FILE), effectiveVersion.toByteArray(Charsets.UTF_8))
         }
 
@@ -1106,11 +1102,6 @@ class GeminiLangPackImporter(
             }
         }
         return digest.digest().joinToString("") { "%02x".format(it) }
-    }
-
-    private fun resetDirectory(path: Path) {
-        deleteQuietly(path)
-        path.createDirectories()
     }
 
     @OptIn(ExperimentalPathApi::class)

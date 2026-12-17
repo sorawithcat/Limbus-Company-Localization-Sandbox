@@ -181,6 +181,7 @@ internal class LauncherSelfUpdateManager(
             }
             val headerLength = conn.contentLengthLong.takeIf { it > 0L }
             val expectedTotal = release.sizeBytes ?: headerLength ?: -1L
+            if (expectedTotal > 0) com.example.limbuszhcn.container.requireSpace(dir, expectedTotal + 32L * 1024 * 1024)
             if (expectedTotal > LauncherSelfUpdatePolicy.MAX_APK_BYTES) {
                 throw IOException("远端安装包体积超出安全限制")
             }
