@@ -86,11 +86,9 @@ import com.example.limbuszhcn.gamefs.PatchInstallSummary
 import com.example.limbuszhcn.ui.ReleaseNotesMarkdownBox
 import com.example.limbuszhcn.ui.theme.LimbusRed
 import com.example.limbuszhcn.update.GeminiLangPackImporter.DropInCandidate
-import com.example.limbuszhcn.update.IncrementalPatchUiState
 import com.example.limbuszhcn.update.LauncherUpdateRelease
 import com.example.limbuszhcn.update.LauncherUpdateState
 import com.example.limbuszhcn.update.TranslationSource
-import com.example.limbuszhcn.update.TranslationSourceCheckState
 import com.example.limbuszhcn.update.TranslationSourceStore
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -128,7 +126,6 @@ internal fun LimbusPeScreenRedesign(
     installationRequired: Boolean = !containerStatus.gameImported || (translationEnabled && cachedMeta == null),
     translationSources: List<TranslationSource> = TranslationSourceStore.BUILTIN_SOURCES,
     selectedTranslationSource: TranslationSource = TranslationSourceStore.DEFAULT_SOURCE,
-    translationSourceCheckState: TranslationSourceCheckState = TranslationSourceCheckState.Idle,
     showTranslationUpdateBadge: Boolean = false,
     autoCheckTranslationSourceEnabled: Boolean = false,
     onToggleAutoCheckTranslationSource: (Boolean) -> Unit = {},
@@ -136,7 +133,6 @@ internal fun LimbusPeScreenRedesign(
     onToggleForceOpenGlEs: (Boolean) -> Unit = {},
     onOpenTranslationTab: () -> Unit = {},
     onCheckTranslationSourceUpdateClick: () -> Unit = {},
-    incrementalPatchState: IncrementalPatchUiState = IncrementalPatchUiState.Idle,
     busy: Boolean,
     busyMessage: String,
     gameRunning: Boolean,
@@ -158,9 +154,6 @@ internal fun LimbusPeScreenRedesign(
     onAddTranslationSource: (name: String, url: String) -> String? = { _, _ -> null },
     onUpdateTranslationSource: (id: String, name: String, url: String) -> String? = { _, _, _ -> null },
     onDeleteTranslationSource: (String) -> Unit = {},
-    onPullFromGithubClick: () -> Unit,
-    onCheckIncrementalPatchClick: () -> Unit = {},
-    onApplyIncrementalPatchClick: () -> Unit = {},
     onExportResources: () -> Unit,
     onImportResources: () -> Unit,
     onExportDebugLogs: () -> Unit,
@@ -313,7 +306,7 @@ internal fun LimbusPeScreenRedesign(
                         lastInstall = lastInstall,
                         cachedMeta = cachedMeta,
                         translationEnabled = translationEnabled,
-                        sourceName = selectedTranslationSource.name,
+                        sourceName = selectedTranslationSource.displayName,
                         compatibilityReport = compatibilityReport,
                         iconRes = selectedAppIcon.iconRes,
                         loading = loading,
@@ -342,17 +335,12 @@ internal fun LimbusPeScreenRedesign(
                         hasDropInAccess = hasDropInAccess,
                         translationSources = translationSources,
                         selectedTranslationSource = selectedTranslationSource,
-                        translationSourceCheckState = translationSourceCheckState,
-                        incrementalPatchState = incrementalPatchState,
                         onToggleTranslationEnabled = onToggleTranslationEnabled,
                         onSelectTranslationSource = onSelectTranslationSource,
                         onAddTranslationSource = onAddTranslationSource,
                         onUpdateTranslationSource = onUpdateTranslationSource,
                         onDeleteTranslationSource = onDeleteTranslationSource,
-                        onPullFromGithubClick = onPullFromGithubClick,
                         onCheckTranslationSourceUpdateClick = onCheckTranslationSourceUpdateClick,
-                        onCheckIncrementalPatchClick = onCheckIncrementalPatchClick,
-                        onApplyIncrementalPatchClick = onApplyIncrementalPatchClick,
                         onManagePacksClick = onManagePacksClick,
                         onImportArchiveClick = onImportArchiveClick,
                         onImportFolderClick = onImportFolderClick,
@@ -531,17 +519,12 @@ private fun TranslationPage(
     hasDropInAccess: Boolean = true,
     translationSources: List<TranslationSource>,
     selectedTranslationSource: TranslationSource,
-    translationSourceCheckState: TranslationSourceCheckState,
-    incrementalPatchState: IncrementalPatchUiState,
     onToggleTranslationEnabled: (Boolean) -> Unit,
     onSelectTranslationSource: (String) -> Unit,
     onAddTranslationSource: (name: String, url: String) -> String?,
     onUpdateTranslationSource: (id: String, name: String, url: String) -> String?,
     onDeleteTranslationSource: (String) -> Unit,
-    onPullFromGithubClick: () -> Unit,
     onCheckTranslationSourceUpdateClick: () -> Unit,
-    onCheckIncrementalPatchClick: () -> Unit,
-    onApplyIncrementalPatchClick: () -> Unit,
     onManagePacksClick: () -> Unit = {},
     onImportArchiveClick: () -> Unit,
     onImportFolderClick: () -> Unit,
@@ -549,7 +532,6 @@ private fun TranslationPage(
 ) {
     var showSourceDialog by remember { mutableStateOf(false) }
     var advanced by remember { mutableStateOf(false) }
-    val matches = cachedMeta?.matchesSource(selectedTranslationSource) == true
 
     PageColumn {
         SwitchRow(
@@ -558,6 +540,7 @@ private fun TranslationPage(
                 !translationEnabled && cachedMeta == null -> "开启后会自动下载汉化包。"
                 !translationEnabled -> "已关闭，汉化包还在。"
                 cachedMeta == null -> "还没安装汉化包。"
+                cachedMeta.needsPatchRepair(selectedTranslationSource) -> "旧包里还有补丁，点「检查更新」换成所选汉化。"
                 lastInstall?.version != cachedMeta.version -> "已安装 ${cachedMeta.displayName()}，等游戏下载完资源再启动。"
                 restartPending -> "已安装 ${cachedMeta.displayName()}，重启游戏后生效。"
                 else -> "当前用的是 ${cachedMeta.displayName()}"
@@ -568,14 +551,12 @@ private fun TranslationPage(
         )
         Divider()
         Group("汉化来源") {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Text("已选 ${selectedTranslationSource.name}", modifier = Modifier.weight(1f))
-                TextButton(onClick = { showSourceDialog = true }, enabled = !busy) { Text("换个来源") }
+            Text(selectedTranslationSource.displayName)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Action("检查更新", !busy, onCheckTranslationSourceUpdateClick, Modifier.weight(1f))
+                Action("换个来源", !busy, { showSourceDialog = true }, Modifier.weight(1f))
             }
-            if (LauncherTasks.updateNote.isNotEmpty() && translationEnabled) Hint(LauncherTasks.updateNote)
-            if (translationEnabled && cachedMeta != null && !matches) {
-                Action("安装「${selectedTranslationSource.name}」", !busy, { onSelectTranslationSource(selectedTranslationSource.id) })
-            }
+            if (LauncherTasks.updateNote.isNotEmpty()) Hint(LauncherTasks.updateNote)
             if (restartPending && translationEnabled && lastInstall?.indexActivated == true) {
                 PrimaryAction("重启并应用更改", !busy, onRestart)
             }
@@ -590,44 +571,6 @@ private fun TranslationPage(
         }
         TextButton(onClick = { advanced = !advanced }) { Text(if (advanced) "收起高级设置" else "高级设置") }
         if (!advanced) return@PageColumn
-        Divider()
-        Group("完整汉化包") {
-            if (matches) {
-                cachedMeta?.notice?.takeIf { it.isNotBlank() }?.let { Notes("汉化包说明", it) }
-            }
-            when (val check = translationSourceCheckState) {
-                is TranslationSourceCheckState.Checking -> if (check.sourceId == selectedTranslationSource.id) Hint("正在检查更新…")
-                is TranslationSourceCheckState.UpdateAvailable -> if (check.info.sourceId == selectedTranslationSource.id) {
-                    Hint("有新版本 ${check.info.displayVersion}")
-                }
-                is TranslationSourceCheckState.UpToDate -> if (check.info.sourceId == selectedTranslationSource.id) {
-                    Hint("已是最新版 ${check.info.displayVersion}")
-                }
-                is TranslationSourceCheckState.Error -> if (check.sourceId == selectedTranslationSource.id) Hint(check.message)
-                TranslationSourceCheckState.Idle -> Unit
-            }
-            if (cachedMeta != null) Hint("安装后会替换现有汉化和补丁。")
-            InstallRow("一键安装完整包", busy, translationSourceCheckState is TranslationSourceCheckState.Checking,
-                onPullFromGithubClick, onCheckTranslationSourceUpdateClick)
-        }
-        if (selectedTranslationSource.supportsPatches && matches) {
-            Divider()
-            Group("MEOWPHISTO 补丁") {
-                val release = when (incrementalPatchState) {
-                    is IncrementalPatchUiState.Available -> incrementalPatchState.release
-                    is IncrementalPatchUiState.Error -> incrementalPatchState.lastRelease
-                    else -> null
-                }
-                if (release != null) {
-                    Hint(release.tagName + (release.sizeBytes?.let { " · ${formatPatchSize(it)}" } ?: ""))
-                    Notes("更新内容", release.releaseNotes)
-                }
-                if (incrementalPatchState is IncrementalPatchUiState.Checking) Hint("正在检查补丁…")
-                if (incrementalPatchState is IncrementalPatchUiState.Error) Hint(incrementalPatchState.message)
-                InstallRow("一键安装补丁", busy, incrementalPatchState is IncrementalPatchUiState.Checking,
-                    onApplyIncrementalPatchClick, onCheckIncrementalPatchClick)
-            }
-        }
         Divider()
         Group("本地汉化包") {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -745,14 +688,6 @@ private fun FontSample(font: GameFont, detailed: Boolean) {
             fontFamily = family, style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-    }
-}
-
-@Composable
-private fun InstallRow(label: String, busy: Boolean, checking: Boolean, install: () -> Unit, check: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        PrimaryAction(label, !busy, install, Modifier.weight(1f))
-        TextButton(onClick = check, enabled = !busy && !checking) { Text("检查更新") }
     }
 }
 
@@ -946,7 +881,7 @@ private fun TranslationSourceManageDialog(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = source.name,
+                                        text = source.displayName,
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                         color = if (isSelected) {
@@ -1071,12 +1006,15 @@ private fun summarizeGitHubRepo(url: String): String {
 }
 
 private fun CachedPatchMetadata.displayName(): String {
+    if (legacyPatch) return "旧汉化包（含 MEOWPHISTO 补丁）"
     val label = sourceLabel.ifBlank { "汉化" }.substringBefore("（").substringBefore(" (")
-    if (patchVersion != null && onlineSourceUrl != TranslationSourceStore.MEOWPHISTO_RELEASES_URL) {
+    if (patchVersion != null && fullVersion != null && onlineSourceUrl == TranslationSourceStore.MEOWPHISTO_RELEASES_URL) {
+        return "零协会 v$fullVersion + MEOWPHISTO 补丁 v$patchVersion"
+    }
+    if (patchVersion != null) {
         return "$label + MEOWPHISTO 补丁"
     }
-    return if (patchVersion != null && fullVersion != null) "$label v$fullVersion · 补丁 $patchVersion"
-        else "$label v$version"
+    return "$label v$version"
 }
 
 private fun formatPatchSize(bytes: Long): String {

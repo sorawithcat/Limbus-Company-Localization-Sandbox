@@ -53,7 +53,7 @@ internal class GameLauncher(
                 LauncherTasks.updateNote = "本地包没装好，继续用已安装的汉化。"
             }
         }
-        val updated = translations.update(installer, source, autoUpdate, { LauncherTasks.stage = it }, show)
+        val updated = translations.update(installer, source, autoUpdate, { LauncherTasks.stage = it }, show = show)
         if (updated != null) {
             LauncherTasks.restart.value = true
         } else if (installer.shouldRecompileForCurrentResources()) {

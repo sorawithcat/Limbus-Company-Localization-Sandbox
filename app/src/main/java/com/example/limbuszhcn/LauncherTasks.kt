@@ -24,6 +24,7 @@ internal object LauncherTasks {
 
     val files = Any()
     val firstLoad = AtomicBoolean(true)
+    val patchRepairAttempted = AtomicBoolean(false)
     val busy = mutableStateOf(false)
     val message = mutableStateOf("")
     val stageState = mutableStateOf("")

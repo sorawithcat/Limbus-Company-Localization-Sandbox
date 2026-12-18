@@ -61,20 +61,17 @@ class ContainerPatchInstaller(
     internal fun installOnlineUpdate(
         result: ExtractionResult,
         archive: Path,
-        sourceUrl: String? = null,
-        sourceName: String? = null
+        sourceUrl: String,
+        sourceName: String = "零协会汉化",
+        baseVersion: String? = null
     ): PatchInstallSummary {
         val dir = result.outputDirectory.toFile()
-        if (sourceUrl != null) {
-            dir.resolve(ONLINE_MARKER).writeText(sourceUrl)
-            dir.resolve(FULL_VERSION).writeText(result.manifest.requestedVersion)
-            dir.resolve(SOURCE_NAME).writeText(sourceName ?: "零协会汉化")
-            dir.resolve(PATCH_VERSION).delete()
-        } else {
-            dir.resolve(ONLINE_MARKER).createNewFile()
-            dir.resolve(PATCH_VERSION).writeText(result.manifest.requestedVersion)
-        }
         val version = result.manifest.requestedVersion
+        dir.resolve(ONLINE_MARKER).writeText(sourceUrl)
+        dir.resolve(FULL_VERSION).writeText(baseVersion ?: version)
+        dir.resolve(SOURCE_NAME).writeText(sourceName)
+        if (baseVersion == null) dir.resolve(PATCH_VERSION).delete()
+        else dir.resolve(PATCH_VERSION).writeText(version)
         require(canReplaceWithOnlinePack(version)) { "有同版本的本地包，已保留。请先在管理汉化包里换个版本。" }
         val summary = publishPack(result)
         pruneOnlineUpdates(latestPatchDirectory(), archive)
@@ -170,7 +167,7 @@ class ContainerPatchInstaller(
             meta.inputStream().use(props::load)
             props.getProperty("sourceLabel").orEmpty()
         }.getOrNull() ?: return false
-        return source.endsWith(" 全量包") || source.startsWith("MEOWPHISTO 增量补丁 (")
+        return source.endsWith(" 全量包") || source.isMeowPatchLabel()
     }
 
     /**
@@ -894,6 +891,9 @@ class ContainerPatchInstaller(
 
 }
 
+private fun String.isMeowPatchLabel(): Boolean =
+    substringBefore('(').substringBefore('（').trim() == "MEOWPHISTO 增量补丁"
+
 data class CachedPatchMetadata(
     val version: String,
     val jsonFileCount: Int,
@@ -904,7 +904,10 @@ data class CachedPatchMetadata(
     val fullVersion: String? = null,
     val patchVersion: String? = null,
     val onlineSourceUrl: String? = null
-)
+) {
+    // v1.1.2 合并时保留底包网址，却把版本号和名称都改成了补丁的。
+    val legacyPatch: Boolean get() = fullVersion.isNullOrBlank() && sourceLabel.isMeowPatchLabel()
+}
 
 internal fun hasSufficientJapaneseSources(available: Int, candidate: Int): Boolean =
     candidate > 0 && available * 100L >= candidate * 90L

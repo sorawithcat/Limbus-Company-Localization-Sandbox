@@ -13,7 +13,7 @@ enum class TranslationSourceKind {
     /** 都市零协会官方仓库（沿用既有严格数字 Tag 与 LimbusLocalize_<ver> 协议）。 */
     ZERO_ASSOCIATION,
 
-    /** MEOWPHISTO 汉化仓库（同仓库同时发布全量包与 `_Patch_` 增量补丁包，需严格区分）。 */
+    /** 在完整汉化上应用 MEOWPHISTO 的增量补丁。 */
     MEOWPHISTO,
 
     /** 用户自定义 GitHub Releases 汉化源。 */
@@ -31,6 +31,7 @@ data class TranslationSource(
     val builtIn: Boolean = false
 ) {
     val supportsPatches: Boolean get() = kind == TranslationSourceKind.MEOWPHISTO
+    val displayName: String get() = if (supportsPatches) "零协会 + MEOWPHISTO 补丁" else name
 }
 
 /**

@@ -10,9 +10,11 @@ import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
-// 旧版可能在零协会包上叠加了 MEOWPHISTO 补丁。必须重装完整包才能去掉覆盖的文字。
+internal fun CachedPatchMetadata.needsPatchRepair(source: TranslationSource): Boolean =
+    legacyPatch || (patchVersion != null && (!source.supportsPatches || onlineSourceUrl != source.releaseUrl))
+
 internal fun CachedPatchMetadata.matchesSource(source: TranslationSource): Boolean =
-    onlineSourceUrl == source.releaseUrl && (patchVersion == null || source.supportsPatches)
+    onlineSourceUrl == source.releaseUrl && !needsPatchRepair(source)
 
 internal class TranslationUpdates(
     private val translationCacheRoot: Path,
@@ -29,25 +31,36 @@ internal class TranslationUpdates(
         }
     }
 
-    data class FullPack(
+    private data class FullPack(
         val info: TranslationSourceLatestInfo,
+        val patch: GitHubPackReleaseInfo? = null,
         val install: (DownloadSession) -> PatchInstallSummary
     )
 
-    fun fetchFullPack(source: TranslationSource): FullPack {
-        if (source.kind == TranslationSourceKind.ZERO_ASSOCIATION) {
-            val release = GitHubTranslationReleaseClient(source.releaseUrl, UrlConnectionHttpTransport(5_000)).fetchRelease()
+    private fun fetchFullPack(source: TranslationSource): FullPack {
+        if (source.builtIn) {
+            // MEOWPHISTO 只有增量包。仅用户明确选中组合来源时才下载并合并，全部就绪后再切换。
+            val baseUrl = TranslationSourceStore.ZERO_ASSOCIATION_RELEASES_URL
+            val release = GitHubTranslationReleaseClient(baseUrl, UrlConnectionHttpTransport(5_000)).fetchRelease()
             val version = release.version.toString()
+            val patch = if (source.supportsPatches) {
+                client.fetchLatestPackRelease(source.releaseUrl, GitHubPackAssetMode.INCREMENTAL_PATCH)
+            } else null
             val info = TranslationSourceLatestInfo(
                 source.id, source.name, version, version, release.assetUrl.substringAfterLast('/')
             )
-            return FullPack(info) { download ->
+            return FullPack(info, patch) { download ->
                 val extraction = TranslationUpdateManager(UrlConnectionHttpTransport(5_000)).installFromGitHub(
                     InstallGitHubReleaseRequest(
-                        source.releaseUrl, translationCacheRoot.resolve("downloads"), translationCacheRoot.resolve("incoming")
+                        baseUrl, translationCacheRoot.resolve("downloads"), translationCacheRoot.resolve("incoming")
                     ), release, download
                 )
-                createInstaller().installOnlineUpdate(extraction, requireNotNull(extraction.archive), source.releaseUrl, source.name)
+                val installer = createInstaller()
+                if (patch == null) {
+                    installer.installOnlineUpdate(extraction, requireNotNull(extraction.archive), source.releaseUrl, source.name)
+                } else {
+                    installPatch(installer, patch, extraction.outputDirectory, version, download)
+                }
             }
         }
         val release = client.fetchLatestPackRelease(source.releaseUrl, GitHubPackAssetMode.FULL)
@@ -73,21 +86,16 @@ internal class TranslationUpdates(
     fun installFullPack(source: TranslationSource): PatchInstallSummary =
         fetchFullPack(source).install(session(false))
 
-    fun fetchPatch(source: TranslationSource): GitHubPackReleaseInfo {
-        require(source.supportsPatches) { "这个来源没有单独的补丁。" }
-        return client.fetchLatestPackRelease(source.releaseUrl, GitHubPackAssetMode.INCREMENTAL_PATCH)
-    }
-
-    fun installPatch(
-        installer: ContainerPatchInstaller, release: GitHubPackReleaseInfo, optional: Boolean = false
+    private fun installPatch(
+        installer: ContainerPatchInstaller,
+        release: GitHubPackReleaseInfo,
+        base: Path,
+        baseVersion: String,
+        download: DownloadSession
     ): PatchInstallSummary {
-        require(installer.latestCachedPatchMetadata()?.matchesSource(TranslationSourceStore.MEOWPHISTO_SOURCE) == true) {
-            "请先安装 MEOWPHISTO 完整包。"
-        }
-        val base = requireNotNull(installer.resolveActivePatchDirectory()) { "完整汉化包没装好，请重试。" }
-        val download = session(optional)
+        LauncherTasks.stage = "正在下载 MEOWPHISTO 补丁…"
         val archive = client.downloadAsset(
-            release, translationCacheRoot.resolve("downloads"), if (optional) 1 else 3, download
+            release, translationCacheRoot.resolve("downloads"), if (download.optional) 1 else 3, download
         ).file
         download.extracting()
         val merged = geminiImporter.applyIncrementalPatchArchive(
@@ -97,7 +105,8 @@ internal class TranslationUpdates(
             fallbackVersion = release.normalizedVersion,
             sourceLabel = "MEOWPHISTO 增量补丁 (${release.tagName})"
         )
-        return installer.installOnlineUpdate(merged.extraction, archive)
+        val source = TranslationSourceStore.MEOWPHISTO_SOURCE
+        return installer.installOnlineUpdate(merged.extraction, archive, source.releaseUrl, source.displayName, baseVersion)
     }
 
     // 只在后台查询版本。超时后即使网络恢复，也不会在游戏运行时改写汉化文件。
@@ -125,60 +134,49 @@ internal class TranslationUpdates(
         source: TranslationSource,
         auto: Boolean,
         stage: (String) -> Unit,
+        manual: Boolean = false,
         show: (TranslationSourceCheckState?, GitHubPackReleaseInfo?) -> Unit
     ): PatchInstallSummary? {
         val local = installer.latestCachedPatchMetadata()
-        if (local != null && (!auto || local.onlineSourceUrl == null)) return null
+        if (!manual && local != null && (!auto || local.onlineSourceUrl == null)) return null
         val switching = local != null && !local.matchesSource(source)
         val now = SystemClock.elapsedRealtime()
-        if (!switching && local != null && lastCheckKey == (source.releaseUrl to local.version) &&
+        if (!manual && !switching && local != null && lastCheckKey == (source.releaseUrl to local.version) &&
             now - lastSuccess < 60_000L) return null
-        LauncherTasks.skippable = local != null
+        val optional = !manual && local != null
+        LauncherTasks.skippable = optional
         LauncherTasks.updateNote = ""
         var installed: PatchInstallSummary? = null
         var fullState: TranslationSourceCheckState? = null
         var patch: GitHubPackReleaseInfo? = null
         try {
-            stage(if (local == null) "正在安装「${source.name}」…" else "正在检查汉化更新…")
-            val patchCheck = if (auto && source.supportsPatches) checkInBackground { fetchPatch(source) } else null
-            val full = if (local == null) fetchFullPack(source)
+            stage("正在检查「${source.name}」…")
+            val full = if (!optional) fetchFullPack(source)
                 else checkInBackground { fetchFullPack(source) }.awaitRelease(now + 5_000L)
             if (LauncherTasks.skipped) return null
-            var base = if (switching) null else local?.fullVersion ?: local?.version
-            if (full != null) {
-                val remote = full.info.normalizedVersion
-                if (base == null || TranslationSourceUpdatePolicy.isRemoteVersionNewer(remote, base)) {
-                    fullState = TranslationSourceCheckState.UpdateAvailable(full.info, base)
-                    stage("正在下载「${source.name}」…")
-                    installed = full.install(session(local != null))
-                    base = installed.version
-                    LauncherTasks.download = null
-                }
-                fullState = TranslationSourceCheckState.UpToDate(full.info, base)
-            } else {
+            if (full == null) {
                 LauncherTasks.updateNote = "没查到新版，继续用已安装的汉化。"
-                if (switching) return null
+                return null
             }
-            if (patchCheck != null) {
-                LauncherTasks.skippable = true
-                patch = patchCheck.awaitRelease(now + 5_000L)
-                if (!LauncherTasks.skipped && patch != null) {
-                    val currentPatch = if (installed == null) local?.patchVersion else null
-                    if (TranslationSourceUpdatePolicy.isRemoteVersionNewer(patch.normalizedVersion, base) &&
-                        TranslationSourceUpdatePolicy.isRemoteVersionNewer(patch.normalizedVersion, currentPatch)) {
-                        stage("正在下载补丁…")
-                        installed = installPatch(installer, patch, optional = true)
-                    }
-                } else if (!LauncherTasks.skipped) {
-                    LauncherTasks.updateNote = "没查到补丁，继续用已安装的汉化。"
-                }
+            val base = if (switching) null else local?.fullVersion ?: local?.version
+            val remote = full.info.normalizedVersion
+            patch = full.patch
+            if (base == null || TranslationSourceUpdatePolicy.isRemoteVersionNewer(remote, base)) {
+                fullState = TranslationSourceCheckState.UpdateAvailable(full.info, base)
+                stage("正在下载「${source.name}」…")
+                installed = full.install(session(optional))
+            } else if (patch != null &&
+                TranslationSourceUpdatePolicy.isRemoteVersionNewer(patch.normalizedVersion, local?.patchVersion)
+            ) {
+                // 只有当前包已属于组合来源时才走这里。补丁号只和上次的补丁号比较。
+                val dir = requireNotNull(installer.resolveActivePatchDirectory()) { "找不到已安装的汉化包。" }
+                installed = installPatch(installer, patch, dir, base, session(optional))
             }
-            if (full != null && !LauncherTasks.skipped) {
-                lastCheckKey = source.releaseUrl to (installed?.version ?: local?.version)
-                lastSuccess = SystemClock.elapsedRealtime()
-            }
+            fullState = TranslationSourceCheckState.UpToDate(full.info, remote)
+            lastCheckKey = source.releaseUrl to (installed?.version ?: local?.version)
+            lastSuccess = SystemClock.elapsedRealtime()
         } catch (error: Exception) {
-            if (local == null && installed == null) throw error
+            if (!optional) throw error
             PersistentDiagnosticLog.warn("Translation", "更新失败，沿用已安装版本", error)
             LauncherTasks.updateNote = if (error.message?.startsWith("空间不够") == true) {
                 error.message.orEmpty()

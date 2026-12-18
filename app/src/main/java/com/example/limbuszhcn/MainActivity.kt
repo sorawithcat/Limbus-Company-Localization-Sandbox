@@ -53,12 +53,10 @@ import com.example.limbuszhcn.update.TranslationHttpException
 import com.example.limbuszhcn.update.TranslationProtocolException
 import com.example.limbuszhcn.update.GeminiLangPackImporter
 import com.example.limbuszhcn.update.GitHubPackReleaseInfo
-import com.example.limbuszhcn.update.IncrementalPatchUiState
 import com.example.limbuszhcn.update.LauncherSelfUpdateManager
 import com.example.limbuszhcn.update.LauncherSelfUpdatePolicy
 import com.example.limbuszhcn.update.LauncherUpdateRelease
 import com.example.limbuszhcn.update.LauncherUpdateState
-import com.example.limbuszhcn.update.MultiSourceGitHubClient
 import com.example.limbuszhcn.update.TranslationSource
 import com.example.limbuszhcn.update.TranslationSourceCheckState
 import com.example.limbuszhcn.update.TranslationSourceStore
@@ -75,7 +73,7 @@ import java.util.concurrent.atomic.AtomicLong
  * 4. 原生 `ChineseFont.ttf` 动态 SDF 黑边字体挂载与每周四热更自动重编索引。
  */
 class MainActivity : ComponentActivity() {
-    private enum class GameAction { INSTALL, LAUNCH, RESTART, SYNC, FULL, INCREMENTAL }
+    private enum class GameAction { INSTALL, LAUNCH, RESTART, SYNC }
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -231,9 +229,6 @@ class MainActivity : ComponentActivity() {
                         .orEmpty()
                 )
             }
-            var incrementalPatchState by remember {
-                mutableStateOf<IncrementalPatchUiState>(IncrementalPatchUiState.Idle)
-            }
             var latestIncrementalRelease by remember {
                 mutableStateOf<GitHubPackReleaseInfo?>(null)
             }
@@ -272,7 +267,8 @@ class MainActivity : ComponentActivity() {
                 currentVersionCode = BuildConfig.VERSION_CODE.toLong(),
                 acknowledgedUpdateKey = acknowledgedUpdateKey
             )
-            val currentLocalTranslationVersion = cachedMeta?.patchVersion ?: cachedMeta?.version ?: lastInstall?.version
+            val currentLocalTranslationVersion = cachedMeta?.takeIf { it.matchesSource(selectedTranslationSource) }
+                ?.let { it.patchVersion ?: it.fullVersion ?: it.version }
             val hasBaseTranslationPack = cachedMeta != null
             var setupPending by remember { mutableStateOf(preferences.getBoolean(KEY_SETUP_PENDING, false)) }
             val installationRequired = setupPending || !containerStatus.gameImported || (translationEnabled && !hasBaseTranslationPack)
@@ -457,98 +453,6 @@ class MainActivity : ComponentActivity() {
                 }.start()
             }
 
-            fun checkMeowphistoIncrementalPatch(silent: Boolean) {
-                val source = selectedTranslationSource
-                if (!source.supportsPatches) return
-                if (incrementalPatchState is IncrementalPatchUiState.Checking) {
-                    return
-                }
-                if (!silent || latestIncrementalRelease == null) {
-                    incrementalPatchState = IncrementalPatchUiState.Checking
-                }
-                Thread {
-                    val result = runCatching {
-                        translations.fetchPatch(source)
-                    }
-                    runOnUiThread {
-                        if (selectedTranslationSource != source) return@runOnUiThread
-                        result.fold(
-                            onSuccess = { release ->
-                                MultiSourceGitHubClient.markAutoIncrementalCheckCompleted(preferences)
-                                latestIncrementalRelease = release
-                                incrementalPatchState = IncrementalPatchUiState.Available(release)
-                            },
-                            onFailure = { error ->
-                                PersistentDiagnosticLog.warn(
-                                    TAG,
-                                    "MEOWPHISTO incremental patch check failed silent=$silent",
-                                    error
-                                )
-                                incrementalPatchState = if (silent && latestIncrementalRelease != null) {
-                                    IncrementalPatchUiState.Available(latestIncrementalRelease!!)
-                                } else {
-                                    IncrementalPatchUiState.Error(
-                                        message = "没查到补丁。${error.userMessage()}",
-                                        lastRelease = latestIncrementalRelease
-                                    )
-                                }
-                            }
-                        )
-                    }
-                }.start()
-            }
-
-            fun checkSelectedTranslationSourceUpdate(
-                source: TranslationSource = selectedTranslationSource,
-                silent: Boolean
-            ) {
-                val currentCheck = translationSourceCheckState
-                if (currentCheck is TranslationSourceCheckState.Checking && currentCheck.sourceId == source.id) {
-                    return
-                }
-                if (!silent) {
-                    translationSourceCheckState = TranslationSourceCheckState.Checking(source.id)
-                }
-                Thread {
-                    val result = runCatching { translations.fetchFullPack(source).info }
-                    runOnUiThread {
-                        if (selectedTranslationSource != source) {
-                            return@runOnUiThread
-                        }
-                        result.fold(
-                            onSuccess = { latest ->
-                                val localVer = cachedMeta?.takeIf { it.matchesSource(source) }?.let { it.fullVersion ?: it.version }
-                                val newer = TranslationSourceUpdatePolicy.isRemoteVersionNewer(
-                                    remoteVersionRaw = latest.normalizedVersion,
-                                    localVersionRaw = localVer
-                                )
-                                translationSourceCheckState = if (newer) {
-                                    TranslationSourceCheckState.UpdateAvailable(latest, localVer)
-                                } else {
-                                    TranslationSourceCheckState.UpToDate(latest, localVer)
-                                }
-                                if (!silent) {
-                                    acknowledgeTranslationUpdateKeys(setOf(latest.updateKey))
-                                }
-                            },
-                            onFailure = { error ->
-                                PersistentDiagnosticLog.warn(
-                                    TAG,
-                                    "Translation source update check failed source=${source.id} silent=$silent",
-                                    error
-                                )
-                                if (!silent) {
-                                    translationSourceCheckState = TranslationSourceCheckState.Error(
-                                        sourceId = source.id,
-                                        message = "检查失败。${error.userMessage()}"
-                                    )
-                                }
-                            }
-                        )
-                    }
-                }.start()
-            }
-
             LaunchedEffect(Unit) {
                 if (launcherUpdateState !is LauncherUpdateState.Downloading) {
                     Thread {
@@ -684,6 +588,24 @@ class MainActivity : ComponentActivity() {
                 }.start()
             }
 
+            // 先修复旧版混装，避免用户看到来源已选对、启动时却仍然沿用旧补丁。
+            LaunchedEffect(loading, autoCheckTranslationSourceEnabled, translationEnabled) {
+                val source = selectedTranslationSource
+                val pack = cachedMeta ?: return@LaunchedEffect
+                if (loading || busy || !translationEnabled || !autoCheckTranslationSourceEnabled ||
+                    !containerStatus.gameImported || pack.onlineSourceUrl == null || !pack.needsPatchRepair(source) ||
+                    !LauncherTasks.patchRepairAttempted.compareAndSet(false, true)
+                ) return@LaunchedEffect
+                runTask("正在换回「${source.name}」…") {
+                    val summary = translations.update(
+                        createInstaller(), source, auto = true, stage = { busyMessage = it }
+                    ) { _, _ -> } ?: return@runTask LauncherTasks.updateNote
+                    pendingGameRestartForNewIndex = true
+                    if (summary.indexActivated && gameRunning) "已换成「${source.name}」，重启游戏后生效。"
+                    else "已安装「${source.name}」"
+                }
+            }
+
             fun changeFont(label: String, change: () -> Unit) {
                 runTask(label) {
                     change()
@@ -716,29 +638,31 @@ class MainActivity : ComponentActivity() {
                 translationSources = translationSourceStore.loadSources()
                 selectedTranslationSource = source
                 translationSourceCheckState = TranslationSourceCheckState.Idle
-                incrementalPatchState = IncrementalPatchUiState.Idle
                 latestIncrementalRelease = null
                 LauncherTasks.updateNote = ""
-                if (!containerStatus.gameImported || !translationEnabled) {
-                    message = "已选择「${source.name}」"
-                    return
-                }
-                if (cachedMeta?.matchesSource(source) == true) {
-                    message = "已安装「${source.name}」"
-                    return
-                }
-                runTask("正在安装「${source.name}」…") {
+                runTask("正在检查「${source.name}」…") {
+                    val installer = createInstaller()
                     val summary = try {
-                        translations.installFullPack(source)
+                        translations.update(installer, source, auto = true, manual = true, stage = { busyMessage = it }) { full, patch ->
+                            runOnUiThread {
+                                if (full != null) translationSourceCheckState = full
+                                latestIncrementalRelease = patch
+                            }
+                        }
                     } catch (error: Exception) {
-                        LauncherTasks.updateNote = "没换成「${source.name}」。${error.userMessage()}"
+                        LauncherTasks.updateNote = "「${source.name}」更新失败。${error.userMessage()}"
                         throw error
+                    } ?: return@runTask "「${source.name}」已是最新版。"
+                    if (!translationEnabled) {
+                        installer.deactivateIndexOnly()
+                        return@runTask "已下载「${source.name}」，汉化仍然关闭。"
                     }
                     enableInstalledTranslation()
                     when {
+                        !containerStatus.gameImported -> "已下载「${source.name}」。"
                         !summary.indexActivated -> "已安装「${source.name}」，等游戏下载完资源再启动。"
                         containerRuntime.isGameRunning() -> "已安装「${source.name}」，重启游戏后生效。"
-                        else -> "已切换到「${source.name}」"
+                        else -> "已装好最新版「${source.name}」"
                     }
                 }
             }
@@ -859,7 +783,6 @@ class MainActivity : ComponentActivity() {
                         if (full != null) translationSourceCheckState = full
                         if (patch != null) {
                             latestIncrementalRelease = patch
-                            incrementalPatchState = IncrementalPatchUiState.Available(patch)
                         }
                     }
                 }
@@ -879,7 +802,6 @@ class MainActivity : ComponentActivity() {
             }
 
             fun executeGameAction(action: GameAction) {
-                val source = selectedTranslationSource
                 when (action) {
                     GameAction.INSTALL, GameAction.LAUNCH, GameAction.RESTART -> {
                         if (launcherUpdateState is LauncherUpdateState.Idle && launcherUpdateManager.shouldRunAutoCheck()) {
@@ -893,53 +815,6 @@ class MainActivity : ComponentActivity() {
                     }
                     GameAction.SYNC -> runTask("正在同步游戏…") {
                         prepareGame(forceSync = true)
-                    }
-                    GameAction.FULL -> {
-                        acknowledgeTranslationUpdateKeys(pendingTranslationReminderKeys)
-                        runTask("正在安装「${source.name}」…") {
-                            prepareGame()
-                            busyMessage = "正在下载「${source.name}」…"
-                            val summary = translations.installFullPack(source)
-                            enableInstalledTranslation()
-                            runOnUiThread {
-                                val currentCheck = translationSourceCheckState
-                                if (currentCheck is TranslationSourceCheckState.UpdateAvailable &&
-                                    currentCheck.info.sourceId == source.id
-                                ) {
-                                    translationSourceCheckState = TranslationSourceCheckState.UpToDate(
-                                        info = currentCheck.info,
-                                        localVersion = currentCheck.info.normalizedVersion
-                                    )
-                                }
-                            }
-                            installResultMessage(summary)
-                        }
-                    }
-                    GameAction.INCREMENTAL -> runTask("正在检查补丁…") {
-                        prepareGame()
-                        val release = translations.fetchPatch(source)
-                        runOnUiThread {
-                            latestIncrementalRelease = release
-                            incrementalPatchState = IncrementalPatchUiState.Available(release)
-                        }
-                        val installer = createInstaller()
-                        if (installer.latestCachedPatchMetadata()?.matchesSource(source) != true) {
-                            runOnUiThread { busyMessage = "正在安装「${source.name}」…" }
-                            translations.installFullPack(source)
-                            enableInstalledTranslation()
-                        }
-                        val localVersion = installer.latestCachedPatchMetadata()?.version
-                        if (!TranslationSourceUpdatePolicy.isRemoteVersionNewer(release.normalizedVersion, localVersion)) {
-                            if (!translationEnabled || installer.shouldRecompileForCurrentResources()) {
-                                installer.refreshActiveRedirects()
-                                enableInstalledTranslation()
-                            }
-                            return@runTask "当前版本不用装这个补丁。"
-                        }
-                        runOnUiThread { busyMessage = "正在安装补丁…" }
-                        val summary = translations.installPatch(installer, release)
-                        enableInstalledTranslation()
-                        installResultMessage(summary)
                     }
                 }
             }
@@ -1012,7 +887,6 @@ class MainActivity : ComponentActivity() {
                     compatibilityReport = compatibilityReport,
                     translationSources = translationSources,
                     selectedTranslationSource = selectedTranslationSource,
-                    translationSourceCheckState = translationSourceCheckState,
                     showTranslationUpdateBadge = showTranslationUpdateBadge,
                     autoCheckTranslationSourceEnabled = autoCheckTranslationSourceEnabled,
                     onToggleAutoCheckTranslationSource = { enabled ->
@@ -1020,15 +894,6 @@ class MainActivity : ComponentActivity() {
                         preferences.edit()
                             .putBoolean(KEY_AUTO_CHECK_TRANSLATION_SOURCE, enabled)
                             .apply()
-                        if (enabled) {
-                            checkSelectedTranslationSourceUpdate(
-                                source = selectedTranslationSource,
-                                silent = true
-                            )
-                            if (selectedTranslationSource.supportsPatches && latestIncrementalRelease == null) {
-                                checkMeowphistoIncrementalPatch(silent = true)
-                            }
-                        }
                     },
                     forceOpenGlEsEnabled = forceOpenGlEsEnabled,
                     onToggleForceOpenGlEs = { enabled ->
@@ -1051,13 +916,7 @@ class MainActivity : ComponentActivity() {
                     onOpenTranslationTab = {
                         acknowledgeTranslationUpdateKeys(pendingTranslationReminderKeys)
                     },
-                    onCheckTranslationSourceUpdateClick = {
-                        checkSelectedTranslationSourceUpdate(
-                            source = selectedTranslationSource,
-                            silent = false
-                        )
-                    },
-                    incrementalPatchState = incrementalPatchState,
+                    onCheckTranslationSourceUpdateClick = { selectTranslationSource(selectedTranslationSource) },
                     busy = busy,
                     busyMessage = busyMessage,
                     gameRunning = gameRunning,
@@ -1217,11 +1076,6 @@ class MainActivity : ComponentActivity() {
                             message = error.userMessage()
                         }
                     },
-                    onPullFromGithubClick = { requestGameAction(GameAction.FULL) },
-                    onCheckIncrementalPatchClick = {
-                        checkMeowphistoIncrementalPatch(silent = false)
-                    },
-                    onApplyIncrementalPatchClick = { requestGameAction(GameAction.INCREMENTAL) },
                     screenOrientationMode = screenOrientationMode,
                     onScreenOrientationModeChange = { mode ->
                         screenOrientationMode = mode
@@ -1762,7 +1616,6 @@ private fun LimbusPeScreenPreview() {
             onRequestBatteryOptimization = {},
             onOpenCompatibilitySettings = {},
             onSyncInstalledGame = {},
-            onPullFromGithubClick = {},
             onExportResources = {},
             onImportResources = {},
             onExportDebugLogs = {}
