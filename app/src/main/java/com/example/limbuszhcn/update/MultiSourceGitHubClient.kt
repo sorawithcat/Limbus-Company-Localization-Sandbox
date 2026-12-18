@@ -675,7 +675,7 @@ internal class DefaultMultiSourceHttpTransport(
 ) : MultiSourceHttpTransport {
     override fun execute(request: MultiSourceHttpRequest): MultiSourceHttpResponse {
         val initial = githubHttpsUri(request.url)
-        if (initial.host.lowercase() !in setOf("github.com", "api.github.com")) {
+        if (initial.host.lowercase() !in setOf("github.com", "api.github.com", "raw.githubusercontent.com")) {
             throw TranslationProtocolException("仅允许访问公开的 GitHub 主机")
         }
         var currentUrl = request.url

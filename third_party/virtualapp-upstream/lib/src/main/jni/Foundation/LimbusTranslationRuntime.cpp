@@ -4458,10 +4458,28 @@ bool ensure_tmp_font() {
         const bool has_bundled_bold =
                 stat(bundled_bold_font.c_str(), &bundled_bold_stat) == 0 &&
                 bundled_bold_stat.st_size > 102400;
-        // 描边与字面膨胀已经清零，主字体按“汉化包自定义 > 内置 Sarasa Bold > 内置 Regular”选择，
-        // 导入不含字体文件的轻量汉化包时也默认保持接近原版的 Bold 字重。
+        // 手选字体独立于汉化包。没有选择时，沿用汉化包字体和内置的两种字重。
         std::string font_file = has_custom_font ? custom_font :
                 (has_bundled_bold ? bundled_bold_font : bundled_font);
+        std::string selected_font;
+        FILE *selection = fopen((font_base + "/runtime-font/selected-font").c_str(), "r");
+        if (selection != nullptr) {
+            char name[80] = {};
+            if (fgets(name, sizeof(name), selection) != nullptr) {
+                const std::string choice(name);
+                if (choice == "ChineseFont-6541a94a.ttf" || choice == "ChineseFontBold-a56a06f1.ttf" ||
+                    choice == "SourceHanSansSC-Medium.otf" || choice == "LXGWWenKaiScreen.ttf" ||
+                    choice == "Imported.ttf" || choice == "Imported.otf") {
+                    const std::string path = font_base + "/runtime-font/" + choice;
+                    struct stat info = {};
+                    if (stat(path.c_str(), &info) == 0 && S_ISREG(info.st_mode) && info.st_size > 0) {
+                        selected_font = path;
+                        font_file = path;
+                    }
+                }
+            }
+            fclose(selection);
+        }
         LT_LOGI("Preparing TMP Chinese font asset from path=%s", font_file.c_str());
         void *font_path = new_managed_string(font_file);
         int32_t face_index = 0;
@@ -4499,6 +4517,7 @@ bool ensure_tmp_font() {
         if (g_tmp_font_asset == nullptr && font_file != bundled_font) {
             LT_LOGW("Primary TMP Chinese font failed to load; falling back to bundled regular=%s",
                     bundled_font.c_str());
+            font_file = bundled_font;
             void *fallback_path = new_managed_string(bundled_font);
             asset_args[0] = fallback_path;
             exception = nullptr;
@@ -4515,11 +4534,10 @@ bool ensure_tmp_font() {
         }
         if (g_tmp_font_asset != nullptr) {
             clear_tmp_font_fallback_table(g_tmp_font_asset);
-            // 战斗技能与横幅在手机端会被缩到约 20～30px。正文继续使用 Bold，
-            // 这类短标题额外加载 Regular，避免粗字重叠加后字腔发黑。
-            if (stat(bundled_font.c_str(), &bundled_stat) == 0 &&
-                bundled_stat.st_size > 102400) {
-                void *regular_path = new_managed_string(bundled_font);
+            // 短标题使用独立的材质，手选字体时也要换掉这张字图。
+            const std::string &title_font = selected_font == font_file ? selected_font : bundled_font;
+            if (stat(title_font.c_str(), &bundled_stat) == 0 && bundled_stat.st_size > 0) {
+                void *regular_path = new_managed_string(title_font);
                 void *regular_exception = nullptr;
                 int32_t regular_atlas_width = 2048;
                 int32_t regular_atlas_height = 2048;
@@ -4541,7 +4559,7 @@ bool ensure_tmp_font() {
                     clear_tmp_font_fallback_table(g_tmp_regular_font_asset);
                 }
                 LT_LOGI("Dynamic CJK Regular font path=%s tmpFont=%p exception=%p",
-                        bundled_font.c_str(), g_tmp_regular_font_asset, regular_exception);
+                        title_font.c_str(), g_tmp_regular_font_asset, regular_exception);
             }
         }
         // 少数旧界面仍使用 UnityEngine.UI.Text，TMP_FontAsset 无法直接赋给它们。

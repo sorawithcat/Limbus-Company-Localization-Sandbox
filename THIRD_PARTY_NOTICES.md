@@ -48,6 +48,12 @@ compatibility layer without downloading executable code at first launch.
 The fonts remain subject to the SIL Open Font License and are not relicensed under
 GPL-3.0.
 
+The font picker includes two rendered text samples. The corresponding font files
+are downloaded from their authors only when selected.
+
+- [Source Han Sans SC Medium 2.005](https://github.com/adobe-fonts/source-han-sans/tree/2.005R)
+- [LXGW WenKai Screen 1.522](https://github.com/lxgw/LxgwWenKai-Screen/releases/tag/v1.522)
+
 ## Native hook and Android-derived files
 
 The vendored runtime contains Android Open Source Project-derived files and

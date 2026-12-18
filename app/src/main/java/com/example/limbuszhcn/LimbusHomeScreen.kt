@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -45,6 +47,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -61,11 +64,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -88,6 +93,8 @@ import com.example.limbuszhcn.update.TranslationSource
 import com.example.limbuszhcn.update.TranslationSourceCheckState
 import com.example.limbuszhcn.update.TranslationSourceStore
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -110,7 +117,9 @@ internal fun LimbusPeScreenRedesign(
     containerStatus: ContainerStatus,
     lastInstall: PatchInstallSummary?,
     cachedMeta: CachedPatchMetadata?,
-    fontStatus: String,
+    fontState: GameFontState? = null,
+    onSelectFont: (GameFont) -> Unit = {},
+    onImportFont: () -> Unit = {},
     dropInPath: String,
     translationEnabled: Boolean,
     compatibilityReport: DeviceCompatibilityReport,
@@ -322,10 +331,14 @@ internal fun LimbusPeScreenRedesign(
                     HostTab.Translation -> TranslationPage(
                         lastInstall = lastInstall,
                         cachedMeta = cachedMeta,
-                        fontStatus = fontStatus,
+                        fontState = fontState,
+                        onSelectFont = onSelectFont,
+                        onImportFont = onImportFont,
                         dropInPath = dropInPath,
                         translationEnabled = translationEnabled,
-                        busy = busy,
+                        busy = busy || loading,
+                        restartPending = gameRunning && restartForTranslation,
+                        onRestart = onRestartGameClick,
                         hasDropInAccess = hasDropInAccess,
                         translationSources = translationSources,
                         selectedTranslationSource = selectedTranslationSource,
@@ -460,6 +473,7 @@ private fun LaunchPage(
         installationRequired && translationEnabled -> "自动同步游戏，装好「$sourceName」和字体。"
         installationRequired -> "同步手机上装好的《边狱公司》。"
         containerStatus.gameImported && containerStatus.requiresInstalledGameResync -> "游戏有更新，启动时会自动同步。"
+        changesPending && active -> "${cachedMeta.displayName()}，重启游戏后生效。"
         changesPending -> "重启游戏后生效。"
         !translationEnabled -> "要用中文，去「汉化」打开开关。"
         active -> cachedMeta.displayName()
@@ -506,10 +520,14 @@ private fun LaunchPage(
 private fun TranslationPage(
     lastInstall: PatchInstallSummary?,
     cachedMeta: CachedPatchMetadata?,
-    fontStatus: String,
+    fontState: GameFontState?,
+    onSelectFont: (GameFont) -> Unit,
+    onImportFont: () -> Unit,
     dropInPath: String,
     translationEnabled: Boolean,
     busy: Boolean,
+    restartPending: Boolean,
+    onRestart: () -> Unit,
     hasDropInAccess: Boolean = true,
     translationSources: List<TranslationSource>,
     selectedTranslationSource: TranslationSource,
@@ -531,6 +549,7 @@ private fun TranslationPage(
 ) {
     var showSourceDialog by remember { mutableStateOf(false) }
     var advanced by remember { mutableStateOf(false) }
+    val matches = cachedMeta?.matchesSource(selectedTranslationSource) == true
 
     PageColumn {
         SwitchRow(
@@ -538,9 +557,10 @@ private fun TranslationPage(
             detail = when {
                 !translationEnabled && cachedMeta == null -> "开启后会自动下载汉化包。"
                 !translationEnabled -> "已关闭，汉化包还在。"
-                cachedMeta == null -> "启动时会自动安装汉化包。"
-                lastInstall?.version != cachedMeta.version -> "已安装 v${cachedMeta.version}，等游戏下载完资源再启动。"
-                else -> cachedMeta.displayName()
+                cachedMeta == null -> "还没安装汉化包。"
+                lastInstall?.version != cachedMeta.version -> "已安装 ${cachedMeta.displayName()}，等游戏下载完资源再启动。"
+                restartPending -> "已安装 ${cachedMeta.displayName()}，重启游戏后生效。"
+                else -> "当前用的是 ${cachedMeta.displayName()}"
             },
             checked = translationEnabled,
             enabled = !busy,
@@ -549,17 +569,32 @@ private fun TranslationPage(
         Divider()
         Group("汉化来源") {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Text(selectedTranslationSource.name, modifier = Modifier.weight(1f))
+                Text("已选 ${selectedTranslationSource.name}", modifier = Modifier.weight(1f))
                 TextButton(onClick = { showSourceDialog = true }, enabled = !busy) { Text("换个来源") }
             }
             if (LauncherTasks.updateNote.isNotEmpty() && translationEnabled) Hint(LauncherTasks.updateNote)
+            if (translationEnabled && cachedMeta != null && !matches) {
+                Action("安装「${selectedTranslationSource.name}」", !busy, { onSelectTranslationSource(selectedTranslationSource.id) })
+            }
+            if (restartPending && translationEnabled && lastInstall?.indexActivated == true) {
+                PrimaryAction("重启并应用更改", !busy, onRestart)
+            }
+        }
+        Divider()
+        Group("游戏字体") {
+            if (fontState == null) {
+                Hint(if (busy) "正在读取字体…" else "没能读取字体设置。")
+            } else {
+                GameFontPicker(fontState, busy, onSelectFont, onImportFont)
+            }
         }
         TextButton(onClick = { advanced = !advanced }) { Text(if (advanced) "收起高级设置" else "高级设置") }
         if (!advanced) return@PageColumn
         Divider()
         Group("完整汉化包") {
-            if (cachedMeta != null) Hint("当前字体 · $fontStatus")
-            cachedMeta?.notice?.takeIf { it.isNotBlank() }?.let { Notes("汉化包说明", it) }
+            if (matches) {
+                cachedMeta?.notice?.takeIf { it.isNotBlank() }?.let { Notes("汉化包说明", it) }
+            }
             when (val check = translationSourceCheckState) {
                 is TranslationSourceCheckState.Checking -> if (check.sourceId == selectedTranslationSource.id) Hint("正在检查更新…")
                 is TranslationSourceCheckState.UpdateAvailable -> if (check.info.sourceId == selectedTranslationSource.id) {
@@ -575,23 +610,23 @@ private fun TranslationPage(
             InstallRow("一键安装完整包", busy, translationSourceCheckState is TranslationSourceCheckState.Checking,
                 onPullFromGithubClick, onCheckTranslationSourceUpdateClick)
         }
-        Divider()
-        Group("增量补丁") {
-            Hint(if (cachedMeta == null) "会先装「${selectedTranslationSource.name}」，再装 MEOWPHISTO 补丁。"
-                else "只更新有改动的文字，保留原来的字体。")
-            val release = when (incrementalPatchState) {
-                is IncrementalPatchUiState.Available -> incrementalPatchState.release
-                is IncrementalPatchUiState.Error -> incrementalPatchState.lastRelease
-                else -> null
+        if (selectedTranslationSource.supportsPatches && matches) {
+            Divider()
+            Group("MEOWPHISTO 补丁") {
+                val release = when (incrementalPatchState) {
+                    is IncrementalPatchUiState.Available -> incrementalPatchState.release
+                    is IncrementalPatchUiState.Error -> incrementalPatchState.lastRelease
+                    else -> null
+                }
+                if (release != null) {
+                    Hint(release.tagName + (release.sizeBytes?.let { " · ${formatPatchSize(it)}" } ?: ""))
+                    Notes("更新内容", release.releaseNotes)
+                }
+                if (incrementalPatchState is IncrementalPatchUiState.Checking) Hint("正在检查补丁…")
+                if (incrementalPatchState is IncrementalPatchUiState.Error) Hint(incrementalPatchState.message)
+                InstallRow("一键安装补丁", busy, incrementalPatchState is IncrementalPatchUiState.Checking,
+                    onApplyIncrementalPatchClick, onCheckIncrementalPatchClick)
             }
-            if (release != null) {
-                Hint("MEOWPHISTO ${release.tagName}" + (release.sizeBytes?.let { " · ${formatPatchSize(it)}" } ?: ""))
-                Notes("更新内容", release.releaseNotes)
-            }
-            if (incrementalPatchState is IncrementalPatchUiState.Checking) Hint("正在检查补丁…")
-            if (incrementalPatchState is IncrementalPatchUiState.Error) Hint(incrementalPatchState.message)
-            InstallRow("一键安装补丁", busy, incrementalPatchState is IncrementalPatchUiState.Checking,
-                onApplyIncrementalPatchClick, onCheckIncrementalPatchClick)
         }
         Divider()
         Group("本地汉化包") {
@@ -618,7 +653,97 @@ private fun TranslationPage(
             },
             onAdd = onAddTranslationSource,
             onUpdate = onUpdateTranslationSource,
-            onDelete = onDeleteTranslationSource
+            onDelete = { id ->
+                onDeleteTranslationSource(id)
+                if (id == selectedTranslationSource.id) showSourceDialog = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun GameFontPicker(
+    state: GameFontState,
+    busy: Boolean,
+    onSelect: (GameFont) -> Unit,
+    onImport: () -> Unit
+) {
+    var open by remember { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Text(state.label(state.selected), Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+        TextButton(onClick = { open = true }, enabled = !busy) { Text("换字体") }
+    }
+    FontSample(state.selected, detailed = true)
+    if (!open) return
+    AlertDialog(
+        onDismissRequest = { open = false },
+        shape = PanelShape,
+        title = { Text("游戏字体") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
+                state.choices.forEach { font ->
+                    val selected = font == state.selected
+                    Row(
+                        modifier = Modifier.fillMaxWidth().selectable(
+                            selected = selected, enabled = !busy, role = Role.RadioButton,
+                            onClick = {
+                                open = false
+                                if (!selected) onSelect(font)
+                            }
+                        ).padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        RadioButton(selected, onClick = null)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(state.label(font), style = MaterialTheme.typography.titleSmall,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            if (font.url != null && font !in state.downloaded) {
+                                font.sample?.let {
+                                    Image(
+                                        painter = painterResource(it),
+                                        contentDescription = "经理，准备出发吧。 123",
+                                        modifier = Modifier.height(22.dp),
+                                        colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onSurfaceVariant)
+                                    )
+                                }
+                                Hint("下载并使用 · ${formatPatchSize(font.bytes)}")
+                            } else {
+                                FontSample(font, detailed = false)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(enabled = !busy, onClick = { open = false; onImport() }) {
+                Text("导入 TTF 或 OTF")
+            }
+        },
+        confirmButton = { TextButton(onClick = { open = false }) { Text("关闭") } }
+    )
+}
+
+@Composable
+private fun FontSample(font: GameFont, detailed: Boolean) {
+    val context = LocalContext.current.applicationContext
+    val revision = LauncherTasks.revision
+    var family by remember(font, revision) { mutableStateOf<FontFamily?>(null) }
+    var failed by remember(font, revision) { mutableStateOf(false) }
+    LaunchedEffect(font, revision) {
+        val face = withContext(Dispatchers.IO) {
+            runCatching { GameFontStore(context).preview(font) }.getOrNull()
+        }
+        if (face != null) family = FontFamily(face) else failed = true
+    }
+    if (family == null) {
+        Hint(if (failed) "无法预览这个字体。" else "正在加载预览…")
+    } else {
+        Text(
+            if (detailed) "「经理，今天也请多多指教。」\n攻击威力 +2　伤害量 +15%" else "经理，准备出发吧。 123",
+            fontFamily = family, style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }
@@ -908,9 +1033,7 @@ private fun TranslationSourceManageDialog(
                         if (err != null) {
                             formError = err
                         } else {
-                            editingMode = false
-                            editingSourceId = null
-                            formError = null
+                            onDismiss()
                         }
                     },
                     shape = ControlShape
@@ -949,6 +1072,9 @@ private fun summarizeGitHubRepo(url: String): String {
 
 private fun CachedPatchMetadata.displayName(): String {
     val label = sourceLabel.ifBlank { "汉化" }.substringBefore("（").substringBefore(" (")
+    if (patchVersion != null && onlineSourceUrl != TranslationSourceStore.MEOWPHISTO_RELEASES_URL) {
+        return "$label + MEOWPHISTO 补丁"
+    }
     return if (patchVersion != null && fullVersion != null) "$label v$fullVersion · 补丁 $patchVersion"
         else "$label v$version"
 }

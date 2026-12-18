@@ -29,7 +29,9 @@ data class TranslationSource(
     val releaseUrl: String,
     val kind: TranslationSourceKind,
     val builtIn: Boolean = false
-)
+) {
+    val supportsPatches: Boolean get() = kind == TranslationSourceKind.MEOWPHISTO
+}
 
 /**
  * 轻量键值对存储抽象，便于 JVM 单元测试直接验证持久化与旧链接迁移逻辑。

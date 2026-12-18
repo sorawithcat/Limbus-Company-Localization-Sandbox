@@ -151,8 +151,7 @@ class ContainerPatchInstaller(
         downloads.filter { it != keepArchive }.forEach { it.delete() }
     }
 
-    internal fun onlineSourceUrl(): String? {
-        val dir = latestPatchDirectory()?.toFile() ?: return null
+    private fun onlineSourceUrl(dir: File): String? {
         if (!isOnlinePack(dir)) return null
         val marker = dir.resolve(ONLINE_MARKER)
         return if (marker.isFile) marker.readText() else ""
@@ -439,6 +438,7 @@ class ContainerPatchInstaller(
                 ?: props.getProperty("sourceLabel", "零协会汉化").removeSuffix(" 全量包"),
             fullVersion = patchDir.resolve(FULL_VERSION).toFile().takeIf { it.isFile }?.readText(),
             patchVersion = patchDir.resolve(PATCH_VERSION).toFile().takeIf { it.isFile }?.readText(),
+            onlineSourceUrl = onlineSourceUrl(patchDir.toFile()),
             customFontName = props.getProperty("customFontName").orEmpty()
         )
     }
@@ -902,7 +902,8 @@ data class CachedPatchMetadata(
     val customFontName: String = "",
     val isActive: Boolean = false,
     val fullVersion: String? = null,
-    val patchVersion: String? = null
+    val patchVersion: String? = null,
+    val onlineSourceUrl: String? = null
 )
 
 internal fun hasSufficientJapaneseSources(available: Int, candidate: Int): Boolean =

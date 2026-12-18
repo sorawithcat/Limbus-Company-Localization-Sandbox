@@ -58,7 +58,7 @@ class TranslationArchiveExtractor(
                             if (mapped != null) {
                                 val entrySize = entry.size
                                 if (entrySize >= 0) {
-                                    validateSize(sourcePath, entrySize)
+                                    validateSize(sourcePath, entrySize, mapped.isFont)
                                     totalUncompressedBytes += entrySize
                                     if (totalUncompressedBytes > limits.maxTotalUncompressedBytes) {
                                         throw ArchiveValidationException(
@@ -73,16 +73,15 @@ class TranslationArchiveExtractor(
                                         input.copyTo(output)
                                     }
                                 }
-                                val fileSha256 = sha256(outputPath)
                                 if (mapped.isVersionFile) {
                                     versionFromArchive = readVersion(outputPath)
-                                } else {
+                                } else if (!mapped.isFont) {
                                     entries += PatchFileEntry(
                                         sourcePath = sourcePath,
                                         cachePath = mapped.cachePath,
                                         targetPath = mapped.targetPath,
                                         size = Files.size(outputPath),
-                                        sha256 = fileSha256
+                                        sha256 = sha256(outputPath)
                                     )
                                 }
                             }
@@ -102,7 +101,7 @@ class TranslationArchiveExtractor(
                             val mapped = mapEntry(sourcePath)
                             if (mapped != null) {
                                 val entrySize = entry.size
-                                validateSize(sourcePath, entrySize)
+                                validateSize(sourcePath, entrySize, mapped.isFont)
                                 totalUncompressedBytes += entrySize
                                 if (totalUncompressedBytes > limits.maxTotalUncompressedBytes) {
                                     throw ArchiveValidationException(
@@ -114,16 +113,15 @@ class TranslationArchiveExtractor(
                                 outputPath.parent.createDirectories()
                                 copyEntry(archive, outputPath, buffer)
 
-                                val fileSha256 = sha256(outputPath)
                                 if (mapped.isVersionFile) {
                                     versionFromArchive = readVersion(outputPath)
-                                } else {
+                                } else if (!mapped.isFont) {
                                     entries += PatchFileEntry(
                                         sourcePath = sourcePath,
                                         cachePath = mapped.cachePath,
                                         targetPath = mapped.targetPath,
                                         size = Files.size(outputPath),
-                                        sha256 = fileSha256
+                                        sha256 = sha256(outputPath)
                                     )
                                 }
                             }
@@ -182,11 +180,11 @@ class TranslationArchiveExtractor(
         }
     }
 
-    private fun validateSize(sourcePath: String, entrySize: Long) {
+    private fun validateSize(sourcePath: String, entrySize: Long, isFont: Boolean) {
         if (entrySize < 0) {
             throw ArchiveValidationException("Unknown entry size: $sourcePath")
         }
-        if (entrySize > limits.maxSingleFileBytes) {
+        if (entrySize > (if (isFont) 64L * 1024 * 1024 else limits.maxSingleFileBytes)) {
             throw ArchiveValidationException("Entry is too large: $sourcePath ($entrySize bytes)")
         }
     }
@@ -212,6 +210,10 @@ class TranslationArchiveExtractor(
                 targetPath = "",
                 isVersionFile = true
             )
+        }
+
+        if (normalizedText.equals("Font/Context/ChineseFont.ttf", ignoreCase = true)) {
+            return MappedEntry(GeminiLangPackImporter.CUSTOM_FONT_FILE_NAME, "", false, isFont = true)
         }
 
         if (!normalizedText.endsWith(".json") || normalizedText.startsWith("Info/")) {
@@ -317,7 +319,8 @@ class TranslationArchiveExtractor(
     private data class MappedEntry(
         val cachePath: String,
         val targetPath: String,
-        val isVersionFile: Boolean
+        val isVersionFile: Boolean,
+        val isFont: Boolean = false
     )
 
     companion object {

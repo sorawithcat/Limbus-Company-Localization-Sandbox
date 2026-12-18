@@ -95,6 +95,7 @@ class MainActivity : ComponentActivity() {
     private val gameInstaller by lazy { GameInstaller(applicationContext, containerRuntime) }
     private val deviceCompatibility by lazy { DeviceCompatibility(applicationContext) }
     private val translationCacheRoot by lazy { filesDir.toPath().resolve("translation-cache") }
+    private val gameFonts by lazy { GameFontStore(applicationContext) }
     private val geminiImporter: GeminiLangPackImporter by lazy {
         GeminiLangPackImporter(translationCacheRoot, stageForInstall = true) {
             translations.installFullPack(translationSourceStore.selectedSource())
@@ -201,7 +202,7 @@ class MainActivity : ComponentActivity() {
             var containerStatus by remember { mutableStateOf(ContainerStatus(true, false, "")) }
             var lastInstall by remember { mutableStateOf<PatchInstallSummary?>(null) }
             var cachedMeta by remember { mutableStateOf<CachedPatchMetadata?>(null) }
-            var fontStatus by remember { mutableStateOf("") }
+            var fontState by remember { mutableStateOf<GameFontState?>(null) }
             var translationEnabled by remember {
                 mutableStateOf(preferences.getBoolean(KEY_TRANSLATION_ENABLED, true))
             }
@@ -279,7 +280,9 @@ class MainActivity : ComponentActivity() {
                 autoCheckEnabled = autoCheckTranslationSourceEnabled,
                 fullCheckState = translationSourceCheckState,
                 selectedSourceId = selectedTranslationSource.id,
-                incrementalRelease = latestIncrementalRelease,
+                incrementalRelease = latestIncrementalRelease?.takeIf {
+                    selectedTranslationSource.supportsPatches && cachedMeta?.matchesSource(selectedTranslationSource) == true
+                },
                 hasBasePack = hasBaseTranslationPack,
                 localVersion = currentLocalTranslationVersion,
                 acknowledgedKeys = acknowledgedTranslationUpdateKeys
@@ -455,6 +458,8 @@ class MainActivity : ComponentActivity() {
             }
 
             fun checkMeowphistoIncrementalPatch(silent: Boolean) {
+                val source = selectedTranslationSource
+                if (!source.supportsPatches) return
                 if (incrementalPatchState is IncrementalPatchUiState.Checking) {
                     return
                 }
@@ -463,9 +468,10 @@ class MainActivity : ComponentActivity() {
                 }
                 Thread {
                     val result = runCatching {
-                        translations.fetchPatch()
+                        translations.fetchPatch(source)
                     }
                     runOnUiThread {
+                        if (selectedTranslationSource != source) return@runOnUiThread
                         result.fold(
                             onSuccess = { release ->
                                 MultiSourceGitHubClient.markAutoIncrementalCheckCompleted(preferences)
@@ -506,12 +512,12 @@ class MainActivity : ComponentActivity() {
                 Thread {
                     val result = runCatching { translations.fetchFullPack(source).info }
                     runOnUiThread {
-                        if (selectedTranslationSource.id != source.id) {
+                        if (selectedTranslationSource != source) {
                             return@runOnUiThread
                         }
                         result.fold(
                             onSuccess = { latest ->
-                                val localVer = cachedMeta?.fullVersion ?: cachedMeta?.version ?: lastInstall?.version
+                                val localVer = cachedMeta?.takeIf { it.matchesSource(source) }?.let { it.fullVersion ?: it.version }
                                 val newer = TranslationSourceUpdatePolicy.isRemoteVersionNewer(
                                     remoteVersionRaw = latest.normalizedVersion,
                                     localVersionRaw = localVer
@@ -586,7 +592,8 @@ class MainActivity : ComponentActivity() {
                 val running = runCatching { containerRuntime.isGameRunning() }.getOrDefault(false)
                 val active = runCatching { installer?.activeInstallSummary() }.getOrNull()
                 val meta = runCatching { installer?.latestCachedPatchMetadata() }.getOrNull()
-                val font = runCatching { geminiImporter.describeActiveFont() }.getOrDefault("未检测")
+                val font = runCatching { gameFonts.snapshot() }
+                    .onFailure { PersistentDiagnosticLog.warn(TAG, "读取游戏字体失败", it) }.getOrNull()
                 val report = runCatching { deviceCompatibility.report() }.getOrNull()
                 val access = hasDropInStorageAccess()
                 val freeGiB = filesDir.usableSpace / (1024L * 1024 * 1024)
@@ -603,7 +610,7 @@ class MainActivity : ComponentActivity() {
                     gameRunning = running
                     lastInstall = active
                     cachedMeta = meta
-                    fontStatus = font
+                    fontState = font
                     hasDropInAccess = access
                     dropInPath = directory.absolutePath
                     if (selectedAppIcon != currentIcon || !taskIconSet) {
@@ -677,6 +684,20 @@ class MainActivity : ComponentActivity() {
                 }.start()
             }
 
+            fun changeFont(label: String, change: () -> Unit) {
+                runTask(label) {
+                    change()
+                    if (translationEnabled && gameRunning) {
+                        pendingGameRestartForNewIndex = true
+                        "字体已换好，重启游戏后生效。"
+                    } else "字体已保存。"
+                }
+            }
+
+            val openFont = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                if (uri != null) changeFont("正在导入字体…") { gameFonts.importFont(uri) }
+            }
+
             fun installResultMessage(summary: PatchInstallSummary): String = when {
                 summary.indexActivated -> "已启用汉化 v${summary.version}"
                 summary.previousIndexPreserved -> "已安装 v${summary.version}。游戏资源还没下完，暂时用旧版汉化。"
@@ -689,6 +710,37 @@ class MainActivity : ComponentActivity() {
                 geminiImporter.rememberDropInSources(applicationContext)
                 preferences.edit().putBoolean(KEY_TRANSLATION_ENABLED, true).apply()
                 runOnUiThread { translationEnabled = true }
+            }
+
+            fun selectTranslationSource(source: TranslationSource) {
+                translationSources = translationSourceStore.loadSources()
+                selectedTranslationSource = source
+                translationSourceCheckState = TranslationSourceCheckState.Idle
+                incrementalPatchState = IncrementalPatchUiState.Idle
+                latestIncrementalRelease = null
+                LauncherTasks.updateNote = ""
+                if (!containerStatus.gameImported || !translationEnabled) {
+                    message = "已选择「${source.name}」"
+                    return
+                }
+                if (cachedMeta?.matchesSource(source) == true) {
+                    message = "已安装「${source.name}」"
+                    return
+                }
+                runTask("正在安装「${source.name}」…") {
+                    val summary = try {
+                        translations.installFullPack(source)
+                    } catch (error: Exception) {
+                        LauncherTasks.updateNote = "没换成「${source.name}」。${error.userMessage()}"
+                        throw error
+                    }
+                    enableInstalledTranslation()
+                    when {
+                        !summary.indexActivated -> "已安装「${source.name}」，等游戏下载完资源再启动。"
+                        containerRuntime.isGameRunning() -> "已安装「${source.name}」，重启游戏后生效。"
+                        else -> "已切换到「${source.name}」"
+                    }
+                }
             }
 
             fun activateImport(imported: GeminiLangPackImporter.LocalImportResult): String {
@@ -865,15 +917,16 @@ class MainActivity : ComponentActivity() {
                     }
                     GameAction.INCREMENTAL -> runTask("正在检查补丁…") {
                         prepareGame()
-                        val release = translations.fetchPatch()
+                        val release = translations.fetchPatch(source)
                         runOnUiThread {
                             latestIncrementalRelease = release
                             incrementalPatchState = IncrementalPatchUiState.Available(release)
                         }
                         val installer = createInstaller()
-                        if (installer.resolveActivePatchDirectory() == null) {
+                        if (installer.latestCachedPatchMetadata()?.matchesSource(source) != true) {
                             runOnUiThread { busyMessage = "正在安装「${source.name}」…" }
                             translations.installFullPack(source)
+                            enableInstalledTranslation()
                         }
                         val localVersion = installer.latestCachedPatchMetadata()?.version
                         if (!TranslationSourceUpdatePolicy.isRemoteVersionNewer(release.normalizedVersion, localVersion)) {
@@ -946,7 +999,14 @@ class MainActivity : ComponentActivity() {
                     containerStatus = containerStatus,
                     lastInstall = lastInstall,
                     cachedMeta = cachedMeta,
-                    fontStatus = fontStatus,
+                    fontState = fontState,
+                    onSelectFont = { font ->
+                        val download = font.url != null && fontState?.downloaded?.contains(font) != true
+                        changeFont(if (download) "正在下载「${font.name}」…" else "正在更换字体…") {
+                            gameFonts.select(font)
+                        }
+                    },
+                    onImportFont = { openFont.launch(arrayOf("*/*")) },
                     dropInPath = dropInPath,
                     translationEnabled = translationEnabled,
                     compatibilityReport = compatibilityReport,
@@ -965,7 +1025,7 @@ class MainActivity : ComponentActivity() {
                                 source = selectedTranslationSource,
                                 silent = true
                             )
-                            if (latestIncrementalRelease == null) {
+                            if (selectedTranslationSource.supportsPatches && latestIncrementalRelease == null) {
                                 checkMeowphistoIncrementalPatch(silent = true)
                             }
                         }
@@ -1021,7 +1081,8 @@ class MainActivity : ComponentActivity() {
                                 installer.deactivateIndexOnly()
                                 "汉化已关闭，已安装的汉化包会保留。"
                             } else {
-                                if (installer.latestCachedPatchMetadata() != null) {
+                                val pack = installer.latestCachedPatchMetadata()
+                                if (pack != null && (pack.onlineSourceUrl == null || pack.matchesSource(selectedTranslationSource))) {
                                     val summary = installer.refreshActiveRedirects()
                                     installResultMessage(summary)
                                 } else {
@@ -1116,28 +1177,14 @@ class MainActivity : ComponentActivity() {
                     onSyncInstalledGame = { requestGameAction(GameAction.SYNC) },
                     onSelectTranslationSource = { sourceId ->
                         runCatching {
-                            val selected = translationSourceStore.selectSource(sourceId)
-                            translationSources = translationSourceStore.loadSources()
-                            selectedTranslationSource = selected
-                            translationSourceCheckState = TranslationSourceCheckState.Idle
-                            message = "已选择「${selected.name}」"
-                            if (autoCheckTranslationSourceEnabled) {
-                                checkSelectedTranslationSourceUpdate(source = selected, silent = true)
-                            }
+                            selectTranslationSource(translationSourceStore.selectSource(sourceId))
                         }.onFailure { error ->
                             message = error.userMessage()
                         }
                     },
                     onAddTranslationSource = { name, url ->
                         runCatching {
-                            val added = translationSourceStore.addCustomSource(name, url)
-                            translationSources = translationSourceStore.loadSources()
-                            selectedTranslationSource = added
-                            translationSourceCheckState = TranslationSourceCheckState.Idle
-                            message = "已选择「${added.name}」"
-                            if (autoCheckTranslationSourceEnabled) {
-                                checkSelectedTranslationSourceUpdate(source = added, silent = true)
-                            }
+                            selectTranslationSource(translationSourceStore.addCustomSource(name, url))
                             null
                         }.getOrElse { error ->
                             error.userMessage()
@@ -1146,15 +1193,12 @@ class MainActivity : ComponentActivity() {
                     onUpdateTranslationSource = { id, name, url ->
                         runCatching {
                             val updated = translationSourceStore.updateCustomSource(id, name, url)
-                            translationSources = translationSourceStore.loadSources()
-                            selectedTranslationSource = translationSourceStore.selectedSource()
                             if (selectedTranslationSource.id == id) {
-                                translationSourceCheckState = TranslationSourceCheckState.Idle
-                                if (autoCheckTranslationSourceEnabled) {
-                                    checkSelectedTranslationSourceUpdate(source = selectedTranslationSource, silent = true)
-                                }
+                                selectTranslationSource(updated)
+                            } else {
+                                translationSources = translationSourceStore.loadSources()
+                                message = "已保存「${updated.name}」"
                             }
-                            message = "已保存「${updated.name}」"
                             null
                         }.getOrElse { error ->
                             error.userMessage()
@@ -1163,12 +1207,11 @@ class MainActivity : ComponentActivity() {
                     onDeleteTranslationSource = { sourceId ->
                         runCatching {
                             val fallback = translationSourceStore.deleteCustomSource(sourceId)
-                            translationSources = translationSourceStore.loadSources()
-                            selectedTranslationSource = fallback
-                            translationSourceCheckState = TranslationSourceCheckState.Idle
-                            message = "已删除来源，当前用「${fallback.name}」"
-                            if (autoCheckTranslationSourceEnabled) {
-                                checkSelectedTranslationSourceUpdate(source = fallback, silent = true)
+                            if (selectedTranslationSource.id == sourceId) {
+                                selectTranslationSource(fallback)
+                            } else {
+                                translationSources = translationSourceStore.loadSources()
+                                message = "已删除来源"
                             }
                         }.onFailure { error ->
                             message = error.userMessage()
@@ -1689,7 +1732,6 @@ private fun LimbusPeScreenPreview() {
                 jsonFileCount = 2366,
                 notice = "2026-10-15 增量汉化更新: 已完成西西弗之镜(MD8)与高定红派辛克莱全部文本本地化。"
             ),
-            fontStatus = "Context 主字体已就绪 (23.9 MB)",
             dropInPath = "/storage/emulated/0/Android/data/io.limbuspe.box/files/DropIn_Lang_Pack",
             translationEnabled = true,
             compatibilityReport = DeviceCompatibilityReport(

@@ -162,20 +162,6 @@ class GeminiLangPackImporter(
     }
 
     /**
-     * 描述当前生效的运行时中文字体状态。
-     */
-    fun describeActiveFont(): String {
-        val custom = runtimeFontDir.resolve(CUSTOM_FONT_FILE_NAME)
-        if (custom.isRegularFile()) {
-            val sizeMb = Files.size(custom).toDouble() / (1024.0 * 1024.0)
-            if (sizeMb > 0.1) {
-                return "自定义字体"
-            }
-        }
-        return "内置字体"
-    }
-
-    /**
      * 从用户通过 SAF 选择的 `.zip` 或 `.7z` 压缩包 URI 导入汉化包。
      */
     fun importFromArchiveUri(
