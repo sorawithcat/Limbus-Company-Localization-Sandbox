@@ -91,38 +91,41 @@ class TranslationSourceStore internal constructor(
         return matched
     }
 
-    /** 添加一条用户自定义汉化源并自动设为当前选中源。 */
-    fun addCustomSource(rawName: String, rawUrl: String): TranslationSource {
+    internal fun newSource(rawName: String, rawUrl: String): TranslationSource {
         ensureMigrated()
-        val cleanName = normalizeSourceName(rawName)
-        val normalizedUrl = normalizeGitHubReleaseUrl(rawUrl)
-        val existing = loadCustomSources().toMutableList()
-        val created = TranslationSource(
+        return TranslationSource(
             id = "custom_${UUID.randomUUID().toString().replace("-", "").take(12)}",
-            name = cleanName,
-            releaseUrl = normalizedUrl,
+            name = normalizeSourceName(rawName),
+            releaseUrl = normalizeGitHubReleaseUrl(rawUrl),
             kind = TranslationSourceKind.CUSTOM,
             builtIn = false
         )
-        existing += created
-        saveCustomSources(existing)
-        backend.putString(KEY_SELECTED_SOURCE_ID, created.id)
-        backend.putString(LEGACY_KEY_GITHUB_RELEASE_URL, created.releaseUrl)
-        return created
     }
 
-    /** 修改已有自定义汉化源的名称与 GitHub 链接。 */
-    fun updateCustomSource(sourceId: String, rawName: String, rawUrl: String): TranslationSource {
+    fun addCustomSource(rawName: String, rawUrl: String): TranslationSource =
+        addCustomSource(newSource(rawName, rawUrl))
+
+    internal fun addCustomSource(created: TranslationSource): TranslationSource {
+        saveCustomSources(loadCustomSources() + created)
+        return selectSource(created.id)
+    }
+
+    internal fun editedSource(sourceId: String, rawName: String, rawUrl: String): TranslationSource {
         ensureMigrated()
-        val cleanName = normalizeSourceName(rawName)
-        val normalizedUrl = normalizeGitHubReleaseUrl(rawUrl)
+        val source = requireNotNull(loadCustomSources().find { it.id == sourceId }) { "找不到这个自定义来源。" }
+        return source.copy(name = normalizeSourceName(rawName), releaseUrl = normalizeGitHubReleaseUrl(rawUrl))
+    }
+
+    fun updateCustomSource(sourceId: String, rawName: String, rawUrl: String): TranslationSource =
+        updateCustomSource(editedSource(sourceId, rawName, rawUrl))
+
+    internal fun updateCustomSource(updated: TranslationSource): TranslationSource {
         val existing = loadCustomSources().toMutableList()
-        val index = existing.indexOfFirst { it.id == sourceId }
-        require(index >= 0) { "内置汉化源不支持编辑，或该自定义源不存在" }
-        val updated = existing[index].copy(name = cleanName, releaseUrl = normalizedUrl)
+        val index = existing.indexOfFirst { it.id == updated.id }
+        require(index >= 0) { "找不到这个自定义来源。" }
         existing[index] = updated
         saveCustomSources(existing)
-        if (backend.getString(KEY_SELECTED_SOURCE_ID) == sourceId) {
+        if (backend.getString(KEY_SELECTED_SOURCE_ID) == updated.id) {
             backend.putString(LEGACY_KEY_GITHUB_RELEASE_URL, updated.releaseUrl)
         }
         return updated

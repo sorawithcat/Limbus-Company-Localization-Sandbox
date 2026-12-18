@@ -65,9 +65,8 @@ internal class GameLauncher(
     fun start(installer: ContainerPatchInstaller, enabled: Boolean) {
         if (LauncherTasks.restart.value && runtime.isGameRunning()) runtime.stopGameForResourceTransfer()
         LauncherTasks.stage = "正在启动游戏…"
-        val waitForResources = enabled && installer.activeInstallSummary()?.indexActivated != true
         runtime.launchGame()
         LauncherTasks.restart.value = false
-        if (waitForResources) LauncherTasks.watchResources(runtime, installer)
+        if (enabled) LauncherTasks.watchResources(runtime, installer)
     }
 }

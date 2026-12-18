@@ -69,7 +69,8 @@ data class ContainerStatus(
     val importedSplits: Int = 0,
     val importedVersionCode: Long? = null,
     val importSource: String? = null,
-    val requiresInstalledGameResync: Boolean = false
+    val requiresInstalledGameResync: Boolean = false,
+    val officialGameInstalled: Boolean = true
 )
 
 /**

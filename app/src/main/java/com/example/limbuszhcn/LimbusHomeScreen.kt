@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -86,6 +87,7 @@ import com.example.limbuszhcn.gamefs.PatchInstallSummary
 import com.example.limbuszhcn.ui.ReleaseNotesMarkdownBox
 import com.example.limbuszhcn.ui.theme.LimbusRed
 import com.example.limbuszhcn.update.GeminiLangPackImporter.DropInCandidate
+import com.example.limbuszhcn.update.DownloadProgress
 import com.example.limbuszhcn.update.LauncherUpdateRelease
 import com.example.limbuszhcn.update.LauncherUpdateState
 import com.example.limbuszhcn.update.TranslationSource
@@ -122,7 +124,9 @@ internal fun LimbusPeScreenRedesign(
     translationEnabled: Boolean,
     compatibilityReport: DeviceCompatibilityReport,
     loading: Boolean = false,
-    storageGiB: Long? = null,
+    storage: LauncherStorage? = null,
+    onClearTemporary: () -> Unit = {},
+    onRepairTranslation: () -> Unit = {},
     installationRequired: Boolean = !containerStatus.gameImported || (translationEnabled && cachedMeta == null),
     translationSources: List<TranslationSource> = TranslationSourceStore.BUILTIN_SOURCES,
     selectedTranslationSource: TranslationSource = TranslationSourceStore.DEFAULT_SOURCE,
@@ -150,6 +154,7 @@ internal fun LimbusPeScreenRedesign(
     onRequestBatteryOptimization: () -> Unit,
     onOpenCompatibilitySettings: () -> Unit,
     onSyncInstalledGame: () -> Unit,
+    onOpenOfficialGame: () -> Unit,
     onSelectTranslationSource: (String) -> Unit = {},
     onAddTranslationSource: (name: String, url: String) -> String? = { _, _ -> null },
     onUpdateTranslationSource: (id: String, name: String, url: String) -> String? = { _, _, _ -> null },
@@ -211,7 +216,7 @@ internal fun LimbusPeScreenRedesign(
                 Text(
                     text = when {
                         showSettings -> "设置"
-                        selectedTab == HostTab.Launch -> "边狱公司"
+                        selectedTab == HostTab.Launch -> ""
                         else -> selectedTab.label
                     },
                     style = MaterialTheme.typography.titleLarge,
@@ -310,7 +315,7 @@ internal fun LimbusPeScreenRedesign(
                         compatibilityReport = compatibilityReport,
                         iconRes = selectedAppIcon.iconRes,
                         loading = loading,
-                        storageGiB = storageGiB,
+                        storage = storage,
                         installationRequired = installationRequired,
                         launchLabel = launchLabel,
                         busy = busy,
@@ -349,8 +354,13 @@ internal fun LimbusPeScreenRedesign(
 
                     HostTab.Maintenance -> MaintenancePage(
                         containerStatus = containerStatus,
-                        busy = busy,
+                        busy = busy || loading,
+                        storage = storage,
+                        onClearTemporary = onClearTemporary,
+                        onRepairTranslation = onRepairTranslation,
+                        translationEnabled = translationEnabled,
                         onSyncInstalledGame = onSyncInstalledGame,
+                        onOpenOfficialGame = onOpenOfficialGame,
                         onExportResources = onExportResources,
                         onImportResources = onImportResources,
                         onExportDebugLogs = onExportDebugLogs
@@ -431,7 +441,7 @@ private fun LaunchPage(
     compatibilityReport: DeviceCompatibilityReport,
     iconRes: Int,
     loading: Boolean,
-    storageGiB: Long?,
+    storage: LauncherStorage?,
     installationRequired: Boolean,
     launchLabel: String,
     busy: Boolean,
@@ -443,65 +453,69 @@ private fun LaunchPage(
 ) {
     val active = lastInstall?.indexActivated == true && lastInstall.version == cachedMeta?.version
     val status = when {
-        loading -> "边狱公司"
-        !compatibilityReport.isSupported -> "这台手机不支持游戏"
-        !containerStatus.available -> "启动器没准备好"
-        installationRequired -> "首次安装"
-        changesPending && active -> "汉化已准备好"
-        changesPending -> "汉化设置已更改"
-        !translationEnabled -> "原版游戏"
-        active -> "已开启汉化"
-        else -> "汉化包已安装"
-    }
-    val detail = when {
-        loading -> "正在读取游戏信息…"
+        loading -> "正在读取…"
         !compatibilityReport.hasRequiredAbi -> "需要支持 arm64 的手机。"
         !compatibilityReport.isSupported -> "需要 Android 8 或更高版本。"
-        !containerStatus.available -> "请重试。还是打不开的话，去「工具」导出日志。"
-        installationRequired && translationEnabled -> "自动同步游戏，装好「$sourceName」和字体。"
-        installationRequired -> "同步手机上装好的《边狱公司》。"
-        containerStatus.gameImported && containerStatus.requiresInstalledGameResync -> "游戏有更新，启动时会自动同步。"
-        changesPending && active -> "${cachedMeta.displayName()}，重启游戏后生效。"
-        changesPending -> "重启游戏后生效。"
-        !translationEnabled -> "要用中文，去「汉化」打开开关。"
-        active -> cachedMeta.displayName()
-        else -> "进游戏下载资源，汉化准备好后重启一次游戏。"
+        !containerStatus.available -> "启动器没准备好，请重试或到「工具」导出日志。"
+        !containerStatus.officialGameInstalled -> "在 Google Play 装好正版游戏就回来，不用打开它下载资源。"
+        containerStatus.requiresInstalledGameResync && containerStatus.gameImported -> "游戏有更新，启动时自动同步。"
+        installationRequired && translationEnabled -> "安装游戏组件、$sourceName 和字体"
+        installationRequired -> "同步已安装的正版游戏"
+        changesPending -> "重启游戏后应用更改"
+        !translationEnabled -> "原版 · 汉化已关闭"
+        active -> "${cachedMeta.sourceTitle()} · 已启用"
+        else -> "进游戏下载资源，下载完重启一次游戏。"
     }
-    PageColumn {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Image(
-                painter = painterResource(iconRes),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.size(108.dp).clip(RoundedCornerShape(22.dp))
-            )
-            Spacer(Modifier.height(20.dp))
-            Text(status, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
-            Text(
-                detail,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = 6.dp, bottom = 24.dp)
-            )
-            if (!loading && translationEnabled && LauncherTasks.updateNote.isNotEmpty()) {
-                Hint(LauncherTasks.updateNote)
-            }
-            if (!loading && installationRequired && storageGiB != null && storageGiB < 15) {
-                Hint("还剩 $storageGiB GB，建议再腾出 ${15 - storageGiB} GB 给游戏资源。")
-            }
-            if (!loading && installationRequired && !compatibilityReport.isIgnoringBatteryOptimizations) {
+    var space by remember(storage) { mutableStateOf<String?>(null) }
+    LaunchedEffect(storage, active) {
+        if (storage != null) space = withContext(Dispatchers.IO) {
+            runCatching { storage.spaceHint(containerStatus, active) }
+                .onFailure { PersistentDiagnosticLog.warn("Storage", "读取剩余空间失败", it) }.getOrNull()
+        }
+    }
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 28.dp, vertical = 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Image(
+            painter = painterResource(iconRes),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.size(112.dp).clip(RoundedCornerShape(24.dp))
+        )
+        Spacer(Modifier.height(24.dp))
+        Text("边狱公司", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        Text(
+            status, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center,
+            color = if (active && translationEnabled && !installationRequired && !changesPending)
+                MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.widthIn(max = 360.dp).padding(top = 8.dp)
+        )
+        if (!loading) {
+            space?.let { Text(it, Modifier.padding(top = 12.dp), textAlign = TextAlign.Center) }
+            if (installationRequired && !compatibilityReport.isIgnoringBatteryOptimizations) {
                 TextButton(onClick = onRequestBatteryOptimization, enabled = !busy) {
                     Text("允许后台运行，方便切出去登录")
                 }
             }
-            PrimaryAction(launchLabel, !busy && !loading && compatibilityReport.isSupported, onLaunch)
-            if (showRestart && !installationRequired) TextButton(onClick = onRestart, enabled = !busy) { Text("重启游戏") }
+        }
+        Spacer(Modifier.height(36.dp))
+        PrimaryAction(
+            launchLabel, !busy && !loading && compatibilityReport.isSupported, onLaunch,
+            Modifier.widthIn(max = 360.dp)
+        )
+        if (showRestart && !installationRequired) {
+            TextButton(onClick = onRestart, enabled = !busy) { Text("重启游戏") }
         }
     }
+}
+
+private fun CachedPatchMetadata.sourceTitle(): String = when {
+    legacyPatch -> "旧版混合汉化"
+    patchVersion != null && onlineSourceUrl == TranslationSourceStore.MEOWPHISTO_RELEASES_URL -> "零协会 + MEOWPHISTO"
+    onlineSourceUrl == TranslationSourceStore.ZERO_ASSOCIATION_RELEASES_URL -> "零协会汉化"
+    else -> sourceLabel.substringBefore("（").ifBlank { "本地汉化" }
 }
 
 @Composable
@@ -616,7 +630,17 @@ private fun GameFontPicker(
         Text(state.label(state.selected), Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
         TextButton(onClick = { open = true }, enabled = !busy) { Text("换字体") }
     }
-    FontSample(state.selected, detailed = true)
+    var preview by remember { mutableStateOf("") }
+    var editing by remember { mutableStateOf(false) }
+    FontSample(state.selected, detailed = true, preview = preview)
+    if (editing) {
+        OutlinedTextField(
+            value = preview, onValueChange = { preview = it.take(80) },
+            label = { Text("输入想预览的中文") }, maxLines = 3,
+            modifier = Modifier.fillMaxWidth(), shape = ControlShape
+        )
+    }
+    TextButton(onClick = { editing = !editing }) { Text(if (editing) "收起输入框" else "试试自己的文字") }
     if (!open) return
     AlertDialog(
         onDismissRequest = { open = false },
@@ -652,7 +676,7 @@ private fun GameFontPicker(
                                 }
                                 Hint("下载并使用 · ${formatPatchSize(font.bytes)}")
                             } else {
-                                FontSample(font, detailed = false)
+                                FontSample(font, detailed = false, preview = preview)
                             }
                         }
                     }
@@ -669,7 +693,7 @@ private fun GameFontPicker(
 }
 
 @Composable
-private fun FontSample(font: GameFont, detailed: Boolean) {
+private fun FontSample(font: GameFont, detailed: Boolean, preview: String) {
     val context = LocalContext.current.applicationContext
     val revision = LauncherTasks.revision
     var family by remember(font, revision) { mutableStateOf<FontFamily?>(null) }
@@ -684,8 +708,9 @@ private fun FontSample(font: GameFont, detailed: Boolean) {
         Hint(if (failed) "无法预览这个字体。" else "正在加载预览…")
     } else {
         Text(
-            if (detailed) "「经理，今天也请多多指教。」\n攻击威力 +2　伤害量 +15%" else "经理，准备出发吧。 123",
-            fontFamily = family, style = MaterialTheme.typography.bodyMedium,
+            preview.ifBlank { if (detailed) "「经理，今天也请多多指教。」\n攻击威力 +2　伤害量 +15%" else "经理，准备出发吧。 123" },
+            maxLines = if (detailed) 4 else 2, overflow = TextOverflow.Ellipsis,
+            fontFamily = family, style = if (detailed) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
@@ -1030,15 +1055,57 @@ private fun formatPatchSize(bytes: Long): String {
 private fun MaintenancePage(
     containerStatus: ContainerStatus,
     busy: Boolean,
+    storage: LauncherStorage?,
+    onClearTemporary: () -> Unit,
+    onRepairTranslation: () -> Unit,
+    translationEnabled: Boolean,
     onSyncInstalledGame: () -> Unit,
+    onOpenOfficialGame: () -> Unit,
     onExportResources: () -> Unit,
     onImportResources: () -> Unit,
     onExportDebugLogs: () -> Unit
 ) {
+    var usage by remember(storage) { mutableStateOf<StorageUsage?>(null) }
+    var failed by remember(storage) { mutableStateOf(false) }
+    LaunchedEffect(storage, busy) {
+        if (busy || storage == null) return@LaunchedEffect
+        val result = withContext(Dispatchers.IO) { runCatching { storage.usage() } }
+        result.onFailure { PersistentDiagnosticLog.warn("Storage", "统计空间失败", it) }
+        usage = result.getOrNull()
+        failed = result.isFailure
+    }
     PageColumn {
-        Group("同步游戏") {
-            Hint("游戏更新后会自动同步。如果版本没变，点下面的按钮再试一次。")
-            Action("一键同步游戏", !busy, onSyncInstalledGame)
+        Group("游戏和汉化") {
+            Hint("游戏没更新就同步游戏。汉化不显示就修复汉化。")
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Action("同步游戏", !busy, onSyncInstalledGame, Modifier.weight(1f))
+                Action("修复汉化", !busy && containerStatus.gameImported && translationEnabled,
+                    onRepairTranslation, Modifier.weight(1f))
+            }
+        }
+        Divider()
+        Group("启动器占用空间") {
+            val sizes = usage
+            if (sizes != null) {
+                StorageRow("游戏资源", sizes.resources)
+                StorageRow("汉化包和索引", sizes.packs)
+                StorageRow("字体", sizes.fonts)
+                StorageRow("临时文件", sizes.temporary)
+                if (sizes.temporary > 0) {
+                    Hint("只清理下载的汉化压缩包和临时文件，已装的汉化会保留。")
+                    Action("清理临时文件", !busy, onClearTemporary)
+                }
+            } else {
+                Hint(if (failed) "没能读完文件，稍后再打开工具页试试。" else "正在统计…")
+            }
+        }
+        if (containerStatus.gameImported && containerStatus.officialGameInstalled && usage?.hasGameFiles == true) {
+            Divider()
+            Group("清理正版游戏资源") {
+                Hint("两边都下过资源才需要清理。先确认账号已绑定，能从启动器登录。")
+                Hint("打开正版游戏，在登录页点「Clear All Caches」（清除全部缓存）。清完就退出，别重新下载。")
+                Action("打开正版游戏", !busy, onOpenOfficialGame)
+            }
         }
         Divider()
         Group("换手机") {
@@ -1053,6 +1120,14 @@ private fun MaintenancePage(
             Hint("遇到闪退或黑屏，反馈时可以附上日志。")
             Action("导出日志", !busy, onExportDebugLogs)
         }
+    }
+}
+
+@Composable
+private fun StorageRow(label: String, bytes: Long) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Hint(label)
+        Text(storageSize(bytes), style = MaterialTheme.typography.bodyMedium)
     }
 }
 
@@ -1108,6 +1183,7 @@ private fun SettingsPage(
                         Hint("已下载 ${formatMegabytes(downloaded)}")
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     }
+                    DownloadEstimate(DownloadProgress(downloaded, total, state.bytesPerSecond))
                     TextButton(onClick = onCancelLauncherUpdateDownloadClick) { Text("取消下载") }
                 }
                 is LauncherUpdateState.ReadyToInstall -> {
@@ -1194,6 +1270,17 @@ private fun SettingsPage(
             }
         }
     }
+}
+
+@Composable
+private fun DownloadEstimate(progress: DownloadProgress) {
+    val speed = progress.bytesPerSecond
+    if (speed <= 0L) return
+    val rate = if (speed < 1024 * 1024) "${(speed / 1024).coerceAtLeast(1)} KB" else formatMegabytes(speed)
+    val remaining = progress.secondsLeft?.let { seconds ->
+        if (seconds < 60) " · 还需约 $seconds 秒" else " · 还需约 ${(seconds + 59) / 60} 分钟"
+    }.orEmpty()
+    Hint("$rate/s$remaining")
 }
 
 private fun formatMegabytes(bytes: Long): String {
@@ -1297,6 +1384,7 @@ private fun TerminalBusyDialog(message: String, onCancel: (() -> Unit)? = null) 
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     if (progress != null) Hint("已下载 ${formatMegabytes(progress.bytes)}")
                 }
+                if (progress != null) DownloadEstimate(progress)
             }
         }
     )

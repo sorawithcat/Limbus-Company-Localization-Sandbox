@@ -864,13 +864,15 @@ internal class TranslationIndexStore(private val root: Path) {
      * @param index 已完成冲突与质量校验的编译结果。
      * @return 当前激活的二进制索引绝对路径。
      */
-    fun activate(index: CompiledTranslationIndex): Path {
+    fun activate(index: CompiledTranslationIndex, rebuild: Boolean = false): Path {
         val versions = root.resolve("versions")
         versions.createDirectories()
         val directoryName =
             "${index.version.safePathSegment()}-s$INDEX_SCHEMA-" +
                 "${COMPILER_VERSION.safePathSegment()}-${index.inputSha256.take(12)}-${index.archiveSha256.take(12).safePathSegment()}"
-        val versionDirectory = versions.resolve(directoryName)
+        // 手动修复时旧目录可能已损坏。先在新目录完整写入，再切换指针。
+        val versionDirectory = if (rebuild) versions.resolve("$directoryName-repair-${System.nanoTime()}")
+            else versions.resolve(directoryName)
         if (!versionDirectory.isDirectory()) {
             val staging = versions.resolve(".$directoryName.staging-${System.nanoTime()}")
             staging.createDirectories()

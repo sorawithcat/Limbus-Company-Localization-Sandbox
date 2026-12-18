@@ -28,7 +28,8 @@ internal sealed class LauncherUpdateState {
     data class Downloading(
         val release: LauncherUpdateRelease,
         val downloadedBytes: Long,
-        val totalBytes: Long
+        val totalBytes: Long,
+        val bytesPerSecond: Long = 0
     ) : LauncherUpdateState()
 
     data class ReadyToInstall(

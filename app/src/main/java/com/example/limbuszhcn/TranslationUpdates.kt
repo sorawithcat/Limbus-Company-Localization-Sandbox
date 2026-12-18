@@ -113,6 +113,26 @@ internal class TranslationUpdates(
     private fun <T> checkInBackground(fetch: () -> T): FutureTask<T> =
         FutureTask<T> { fetch() }.also { Thread(it).start() }
 
+    private data class Lookup(val source: TranslationSource, val started: Long, val task: FutureTask<FullPack>)
+    private var pending: Lookup? = null
+
+    // 预查只读发布信息。下载和安装仍由启动任务串行完成。
+    fun prefetch(source: TranslationSource, local: CachedPatchMetadata) {
+        if (local.matchesSource(source) && !checkedRecently(source, local)) lookup(source)
+    }
+
+    private fun lookup(source: TranslationSource): Lookup {
+        val now = SystemClock.elapsedRealtime()
+        pending?.let {
+            if (it.source == source && now - it.started < 60_000 && !it.task.isCancelled) return it
+            it.task.cancel(true)
+        }
+        return Lookup(source, now, checkInBackground { fetchFullPack(source) }).also { pending = it }
+    }
+
+    private fun checkedRecently(source: TranslationSource, local: CachedPatchMetadata) =
+        lastCheckKey == (source.releaseUrl to local.version) && SystemClock.elapsedRealtime() - lastSuccess < 60_000L
+
     private fun <T> FutureTask<T>.awaitRelease(deadline: Long): T? {
         while (!LauncherTasks.skipped) {
             val remaining = (deadline - SystemClock.elapsedRealtime()).coerceIn(0L, 150L)
@@ -140,9 +160,7 @@ internal class TranslationUpdates(
         val local = installer.latestCachedPatchMetadata()
         if (!manual && local != null && (!auto || local.onlineSourceUrl == null)) return null
         val switching = local != null && !local.matchesSource(source)
-        val now = SystemClock.elapsedRealtime()
-        if (!manual && !switching && local != null && lastCheckKey == (source.releaseUrl to local.version) &&
-            now - lastSuccess < 60_000L) return null
+        if (!manual && !switching && local != null && checkedRecently(source, local)) return null
         val optional = !manual && local != null
         LauncherTasks.skippable = optional
         LauncherTasks.updateNote = ""
@@ -151,11 +169,13 @@ internal class TranslationUpdates(
         var patch: GitHubPackReleaseInfo? = null
         try {
             stage("正在检查「${source.name}」…")
-            val full = if (!optional) fetchFullPack(source)
-                else checkInBackground { fetchFullPack(source) }.awaitRelease(now + 5_000L)
+            val full = if (optional) {
+                val query = lookup(source)
+                query.task.awaitRelease(minOf(query.started + 5_000L, SystemClock.elapsedRealtime() + 1_500L))
+            } else fetchFullPack(source)
             if (LauncherTasks.skipped) return null
             if (full == null) {
-                LauncherTasks.updateNote = "没查到新版，继续用已安装的汉化。"
+                LauncherTasks.updateNote = "没连上更新服务，继续用已安装的汉化。"
                 return null
             }
             val base = if (switching) null else local?.fullVersion ?: local?.version
@@ -182,6 +202,8 @@ internal class TranslationUpdates(
                 error.message.orEmpty()
             } else "更新没完成，继续用已安装的汉化。"
         } finally {
+            pending?.task?.cancel(true)
+            pending = null
             if (LauncherTasks.skipped) LauncherTasks.updateNote = "这次已跳过更新。"
             if (switching && installed == null) {
                 LauncherTasks.updateNote = "没换成「${source.name}」，暂时用原来的汉化。"

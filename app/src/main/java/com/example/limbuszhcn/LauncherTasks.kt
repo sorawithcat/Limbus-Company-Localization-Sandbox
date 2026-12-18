@@ -67,9 +67,11 @@ internal object LauncherTasks {
         val token = watcher.incrementAndGet()
         Thread({
             var previous: String? = null
+            var handled: String? = null
             var idle = 0
+            var failures = 0
             while (watcher.get() == token) {
-                Thread.sleep(8_000)
+                Thread.sleep(8_000L * (failures + 1))
                 if (watcher.get() != token) break
                 try {
                     if (!runtime.isGameRunning()) {
@@ -79,23 +81,31 @@ internal object LauncherTasks {
                     idle = 0
                     if (busy.value) continue
                     val current = installer.resourceSnapshot()
-                    if (current != previous) {
+                    if (current != previous || current.startsWith("0:")) {
                         previous = current
                         continue
                     }
+                    if (current == handled) continue
                     synchronized(files) {
                         if (watcher.get() != token || busy.value) return@synchronized
-                        if (installer.activeInstallSummary()?.indexActivated == true) return@Thread
-                        if (!installer.shouldRecompileForCurrentResources()) return@synchronized
-                        if (installer.refreshActiveRedirects().indexActivated) {
+                        if (installer.resourceSnapshot() != current) return@synchronized
+                        if (installer.shouldRecompileForCurrentResources() &&
+                            installer.refreshActiveRedirects().indexActivated
+                        ) {
                             restart.value = true
                             revision++
-                            return@Thread
                         }
+                        handled = current
+                        failures = 0
                     }
                 } catch (error: Exception) {
                     PersistentDiagnosticLog.warn("Resources", "资源尚未准备好", error)
-                    return@Thread
+                    if (watcher.get() != token) return@Thread
+                    if (++failures > 3) {
+                        updateNote = "汉化没能自动更新。请到「工具」点「修复汉化」。"
+                        message.value = updateNote
+                        return@Thread
+                    }
                 }
             }
         }, "LimbusResources").start()

@@ -194,7 +194,7 @@ class ContainerPatchInstaller(
                 Paths.get(activeIndexPointer().readText(Charsets.UTF_8).trim())
             }.getOrNull()
             val indexManifest = indexFile?.parent?.resolve(INDEX_MANIFEST_FILE)
-            if (indexManifest != null && indexManifest.isRegularFile()) {
+            if (indexFile != null && indexFile.isRegularFile() && indexManifest != null && indexManifest.isRegularFile()) {
                 val properties = java.util.Properties().apply {
                     indexManifest.inputStream().use(::load)
                 }
@@ -244,6 +244,15 @@ class ContainerPatchInstaller(
         return activateRedirect(patchDirectory, manifest, auditDirectory)
     }
 
+    internal fun rebuildTranslation(): PatchInstallSummary {
+        val dir = requireNotNull(latestPatchDirectory()) { "没有找到汉化包，请重新安装。" }
+        val manifest = PatchManifest.fromJson(dir.resolve("manifest.json").readText())
+        check(manifest.entries.isNotEmpty() && manifest.entries.all { dir.resolve(it.cachePath).isRegularFile() }) {
+            "汉化包缺少文件，请重新导入完整的汉化包。"
+        }
+        return activateRedirect(dir, manifest, rebuild = true)
+    }
+
     /**
      * 将汉化 JSON 与设备上的日文资源配对，生成只包含明确文本映射的运行时索引。
      *
@@ -256,12 +265,14 @@ class ContainerPatchInstaller(
         patchDirectory: Path,
         manifest: PatchManifest,
         auditDirectory: Path? = null,
-        requireUsableUpdate: Boolean = false
+        requireUsableUpdate: Boolean = false,
+        rebuild: Boolean = false
     ): PatchInstallSummary {
         var activeFiles = 0
         var candidateFiles = 0
         var availableFiles = 0
         val indexCompiler = TranslationIndexCompiler()
+        val sourceSnapshot = if (observeResources) resourceSnapshot() else null
         val caseInsensitiveJp = buildCaseInsensitiveJapaneseLookup()
         val noResources = observeResources && caseInsensitiveJp.isEmpty()
         manifest.entries.forEach { entry ->
@@ -311,8 +322,8 @@ class ContainerPatchInstaller(
         }
         if (activated) {
             patchDirectory.resolve(ACTIVE_MARKER_FILE).writeText("runtime-index-jp-ui\n", Charsets.UTF_8)
-            val activeIndex = TranslationIndexStore(indexRoot()).activate(compiledIndex)
-            saveJapaneseResourcesFingerprint()
+            val activeIndex = TranslationIndexStore(indexRoot()).activate(compiledIndex, rebuild)
+            saveJapaneseResourcesFingerprint(sourceSnapshot)
             runCatching {
                 android.util.Log.i(
                     TAG,
@@ -350,7 +361,7 @@ class ContainerPatchInstaller(
         pinActivePatch(manifest.requestedVersion)
         if (activated || !previousIndexAvailable) {
             applyFont(patchDirectory)
-            if (!activated) recordPendingResources(manifest)
+            if (!activated) recordPendingResources(manifest, sourceSnapshot)
             else {
                 Files.deleteIfExists(indexRoot().resolve(PENDING_RESOURCES))
                 if (!requireUsableUpdate) TranslationIndexStore(indexRoot()).pruneOldVersions()
@@ -484,12 +495,13 @@ class ContainerPatchInstaller(
         }
     }
 
-    private fun pendingResourcesKey(dir: Path): String =
-        "${dir.name}:${dir.resolve("manifest.json").toFile().lastModified()}:${resourceSnapshot()}"
+    private fun pendingResourcesKey(dir: Path, snapshot: String = resourceSnapshot()): String =
+        "${dir.name}:${dir.resolve("manifest.json").toFile().lastModified()}:$snapshot"
 
-    private fun recordPendingResources(manifest: PatchManifest) {
+    private fun recordPendingResources(manifest: PatchManifest, beforeCompile: String?) {
         val dir = cacheRoot.resolve("patch-cache").resolve(manifest.requestedVersion)
-        indexRoot().createDirectories().resolve(PENDING_RESOURCES).writeText(pendingResourcesKey(dir))
+        indexRoot().createDirectories().resolve(PENDING_RESOURCES)
+            .writeText(pendingResourcesKey(dir, beforeCompile ?: resourceSnapshot()))
     }
 
     internal fun resourceSnapshot(): String {
@@ -510,11 +522,11 @@ class ContainerPatchInstaller(
         }.getOrNull()
     }
 
-    private fun saveJapaneseResourcesFingerprint() {
+    private fun saveJapaneseResourcesFingerprint(beforeCompile: String?) {
         runCatching {
             val dir = indexRoot()
             Files.createDirectories(dir)
-            dir.resolve(JP_FINGERPRINT_FILE).writeText(resourceSnapshot(), Charsets.UTF_8)
+            dir.resolve(JP_FINGERPRINT_FILE).writeText(beforeCompile ?: resourceSnapshot(), Charsets.UTF_8)
         }
     }
 
