@@ -454,8 +454,6 @@ private fun LaunchPage(
     val active = lastInstall?.indexActivated == true && lastInstall.version == cachedMeta?.version
     val status = when {
         loading -> "正在读取…"
-        !compatibilityReport.hasRequiredAbi -> "需要支持 arm64 的手机。"
-        !compatibilityReport.isSupported -> "需要 Android 8 或更高版本。"
         !containerStatus.available -> "启动器没准备好，请重试或到「工具」导出日志。"
         !containerStatus.officialGameInstalled -> "在 Google Play 装好正版游戏就回来，不用打开它下载资源。"
         containerStatus.requiresInstalledGameResync && containerStatus.gameImported -> "游戏有更新，启动时自动同步。"
@@ -486,6 +484,13 @@ private fun LaunchPage(
         )
         Spacer(Modifier.height(24.dp))
         Text("边狱公司", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        compatibilityReport.launchWarning?.let { warning ->
+            Text(
+                warning, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.widthIn(max = 360.dp).padding(top = 8.dp)
+            )
+        }
         Text(
             status, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center,
             color = if (active && translationEnabled && !installationRequired && !changesPending)
@@ -502,7 +507,7 @@ private fun LaunchPage(
         }
         Spacer(Modifier.height(36.dp))
         PrimaryAction(
-            launchLabel, !busy && !loading && compatibilityReport.isSupported, onLaunch,
+            launchLabel, !busy && !loading, onLaunch,
             Modifier.widthIn(max = 360.dp)
         )
         if (showRestart && !installationRequired) {

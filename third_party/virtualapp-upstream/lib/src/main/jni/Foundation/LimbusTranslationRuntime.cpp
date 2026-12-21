@@ -186,9 +186,26 @@ struct TmpComponentState {
     bool use_battle_winrate_bold = false;
     bool preserve_source_outline = false;
     bool preserve_special_effect = false;
-    std::string known_text_kind;
 };
 std::unordered_map<void *, TmpComponentState> g_original_tmp_states;
+// SetActive fires for every panel element. Only these texts need another pass
+// on activation. Their weak handles still belong to g_original_tmp_states.
+std::unordered_map<void *, std::string> g_tmp_activation_targets;
+
+void track_tmp_activation_locked(void *instance, const char *kind) {
+    if (kind != nullptr && *kind != '\0') {
+        g_tmp_activation_targets[instance] = kind;
+    } else {
+        g_tmp_activation_targets.erase(instance);
+    }
+}
+
+decltype(g_original_tmp_states)::iterator erase_tmp_state_locked(
+        decltype(g_original_tmp_states)::iterator entry) {
+    g_tmp_activation_targets.erase(entry->first);
+    return g_original_tmp_states.erase(entry);
+}
+
 // Source material presets can be shared by several TMP components and are
 // mutated in place after set_text. Track each weak component owner so later
 // colour/float changes can be mirrored to the correct Chinese clone.
@@ -1068,10 +1085,21 @@ bool has_pending_tmp_rebuild(void *instance) {
     return pending;
 }
 
-void prune_dead_tmp_component_states_locked() {
-    if (g_original_tmp_states.size() < 1024 || g_gchandle_get_target == nullptr) {
-        return;
+// Each lookup already checks its own weak handle. Batch the full sweep when
+// a scene creates many labels in a row, even if most cached labels are live.
+bool component_sweep_due_locked(size_t count, size_t &remaining) {
+    if (count < 1024 || g_gchandle_get_target == nullptr) return false;
+    if (remaining > 0) {
+        --remaining;
+        return false;
     }
+    remaining = 127;
+    return true;
+}
+
+void prune_dead_tmp_component_states_locked() {
+    static size_t remaining = 0;
+    if (!component_sweep_due_locked(g_original_tmp_states.size(), remaining)) return;
     for (auto entry = g_original_tmp_states.begin();
          entry != g_original_tmp_states.end();) {
         TmpComponentState &state = entry->second;
@@ -1086,14 +1114,13 @@ void prune_dead_tmp_component_states_locked() {
         release_object_handle(state.translated_material_weak_handle);
         release_object_handle(state.translated_material_font_weak_handle);
         release_object_handle(state.instance_weak_handle);
-        entry = g_original_tmp_states.erase(entry);
+        entry = erase_tmp_state_locked(entry);
     }
 }
 
 void prune_dead_ui_component_states_locked() {
-    if (g_original_ui_states.size() < 1024 || g_gchandle_get_target == nullptr) {
-        return;
-    }
+    static size_t remaining = 0;
+    if (!component_sweep_due_locked(g_original_ui_states.size(), remaining)) return;
     for (auto entry = g_original_ui_states.begin();
          entry != g_original_ui_states.end();) {
         UiComponentState &state = entry->second;
@@ -5768,6 +5795,7 @@ void translate_battle_hint_collection_impl(
 void translate_battle_hint_collection(
         void *list_obj, const std::string &table_name, const char *trigger) {
     if (list_obj == nullptr || table_name.empty() || g_battle_hint_index.empty()) return;
+    const int64_t start_ns = monotonic_time_ns();
     ensure_battle_hint_random_hook(list_obj);
     std::unordered_set<void *> visited;
     int items = 0;
@@ -5776,7 +5804,8 @@ void translate_battle_hint_collection(
     int missed = 0;
     translate_battle_hint_collection_impl(
             list_obj, table_name, 0, &visited, &items, &replaced, &already, &missed);
-    bool should_log = replaced > 0;
+    const int64_t elapsed_ms = (monotonic_time_ns() - start_ns) / 1000000;
+    bool should_log = replaced > 0 || elapsed_ms >= 16;
     if (!should_log) {
         char log_key[128] = {};
         snprintf(log_key, sizeof(log_key), "%s@%p:%d", table_name.c_str(), list_obj, items);
@@ -5786,9 +5815,9 @@ void translate_battle_hint_collection(
     }
     if (should_log) {
         LT_LOGI("BattleHint collection synced trigger=%s table=%s obj=%p"
-                " items=%d replaced=%d already=%d missed=%d",
+                " items=%d replaced=%d already=%d missed=%d elapsed_ms=%lld",
                 trigger == nullptr ? "-" : trigger, table_name.c_str(), list_obj,
-                items, replaced, already, missed);
+                items, replaced, already, missed, static_cast<long long>(elapsed_ms));
     }
 }
 
@@ -8227,7 +8256,7 @@ TmpComponentState capture_tmp_component_state(
         release_object_handle(existing->second.source_material_weak_handle);
         release_object_handle(existing->second.translated_material_weak_handle);
         release_object_handle(existing->second.translated_material_font_weak_handle);
-        g_original_tmp_states.erase(existing);
+        erase_tmp_state_locked(existing);
     }
     auto inserted = g_original_tmp_states.emplace(instance, candidate);
     TmpComponentState state = inserted.first->second;
@@ -8516,7 +8545,7 @@ bool find_tmp_component_state(void *instance, TmpComponentState *state) {
         release_object_handle(saved->second.source_material_weak_handle);
         release_object_handle(saved->second.translated_material_weak_handle);
         release_object_handle(saved->second.translated_material_font_weak_handle);
-        g_original_tmp_states.erase(saved);
+        erase_tmp_state_locked(saved);
     }
     if (found && state != nullptr) *state = saved->second;
     pthread_mutex_unlock(&g_font_state_lock);
@@ -9639,7 +9668,7 @@ void restore_tmp_component_state(void *instance) {
     auto saved = g_original_tmp_states.find(instance);
     if (saved != g_original_tmp_states.end()) {
         state = saved->second;
-        g_original_tmp_states.erase(saved);
+        erase_tmp_state_locked(saved);
         restore = true;
     }
     pthread_mutex_unlock(&g_font_state_lock);
@@ -10764,8 +10793,6 @@ void *prepare_tmp_text(void *instance, void *managed_text, bool &sync_ending_fon
                             capture_tmp_component_state(
                                     instance, current_font,
                                     count_visible_codepoints(source));
-                    source_state.known_text_kind =
-                            tracked_kind == nullptr ? std::string() : std::string(tracked_kind);
                     source_state.use_regular_title_font = regular_styled_control;
                     source_state.use_battle_winrate_bold = battle_winrate_label;
                     source_state.preserve_source_outline = battle_winrate_label;
@@ -10779,8 +10806,7 @@ void *prepare_tmp_text(void *instance, void *managed_text, bool &sync_ending_fon
                         saved_state->second.preserve_source_outline = battle_winrate_label;
                         saved_state->second.preserve_special_effect =
                                 source_state.preserve_special_effect;
-                        saved_state->second.known_text_kind =
-                                tracked_kind == nullptr ? std::string() : std::string(tracked_kind);
+                        track_tmp_activation_locked(instance, tracked_kind);
                         saved_state->second.battle_winrate_text =
                                 source_state.battle_winrate_text;
                         saved_state->second.source_material_style =
@@ -10863,8 +10889,7 @@ void *prepare_tmp_text(void *instance, void *managed_text, bool &sync_ending_fon
                         saved_state->second.use_regular_title_font = regular_styled_control;
                         saved_state->second.use_battle_winrate_bold = battle_winrate_label;
                         saved_state->second.preserve_source_outline = battle_winrate_label;
-                        saved_state->second.known_text_kind =
-                                tracked_kind == nullptr ? std::string() : std::string(tracked_kind);
+                        track_tmp_activation_locked(instance, tracked_kind);
                         saved_state->second.battle_winrate_text =
                                 battle_winrate_label ? display_text : std::string();
                     }
@@ -11395,15 +11420,21 @@ void log_known_tmp_render_state(
 void refresh_known_tmp_text_targets() {
     std::vector<std::pair<void *, std::string>> targets;
     pthread_mutex_lock(&g_font_state_lock);
-    for (auto &entry : g_original_tmp_states) {
-        TmpComponentState &state = entry.second;
-        if (state.known_text_kind.empty() ||
-            state.instance_weak_handle == 0 ||
+    if (g_tmp_activation_targets.empty()) {
+        pthread_mutex_unlock(&g_font_state_lock);
+        return;
+    }
+    const int64_t start_ns = monotonic_time_ns();
+    for (auto entry = g_tmp_activation_targets.begin(); entry != g_tmp_activation_targets.end();) {
+        const auto saved = g_original_tmp_states.find(entry->first);
+        if (saved == g_original_tmp_states.end() || saved->second.instance_weak_handle == 0 ||
             g_gchandle_get_target == nullptr ||
-            g_gchandle_get_target(state.instance_weak_handle) != entry.first) {
+            g_gchandle_get_target(saved->second.instance_weak_handle) != entry->first) {
+            entry = g_tmp_activation_targets.erase(entry);
             continue;
         }
-        targets.push_back({entry.first, state.known_text_kind});
+        targets.emplace_back(entry->first, entry->second);
+        ++entry;
     }
     pthread_mutex_unlock(&g_font_state_lock);
     for (const auto &target : targets) {
@@ -11423,6 +11454,11 @@ void refresh_known_tmp_text_targets() {
                     read_unity_object_name(instance).c_str(),
                     read_unity_parent_name(instance).c_str());
         }
+    }
+    const int64_t elapsed_ms = (monotonic_time_ns() - start_ns) / 1000000;
+    if (elapsed_ms >= 16) {
+        LT_LOGI("TMP activation targets=%zu elapsed_ms=%lld",
+                targets.size(), static_cast<long long>(elapsed_ms));
     }
 }
 

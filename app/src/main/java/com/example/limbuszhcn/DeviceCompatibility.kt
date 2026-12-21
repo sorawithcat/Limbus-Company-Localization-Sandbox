@@ -37,9 +37,16 @@ internal data class DeviceCompatibilityReport(
     val isIgnoringBatteryOptimizations: Boolean,
     val warnings: List<String>
 ) {
-    /** 当前设备是否满足容器最基本的系统版本与 arm64 条件。 */
+    val launchWarning: String?
+        get() = when {
+            sdkInt < MIN_SUPPORTED_SDK -> "系统低于安卓 8.0，游戏可能打不开。"
+            !hasRequiredAbi -> "没检测到 ARM64 支持，游戏可能打不开。"
+            !is64BitProcess -> "启动器正在以 32 位运行，游戏可能打不开。"
+            else -> null
+        }
+
     val isSupported: Boolean
-        get() = sdkInt >= MIN_SUPPORTED_SDK && hasRequiredAbi
+        get() = launchWarning == null
 
     /** 面向主界面展示的简短状态。 */
     val statusLabel: String
@@ -60,7 +67,7 @@ internal data class DeviceCompatibilityReport(
     /** 汇总需要用户关注的建议；没有提醒时返回稳定状态说明。 */
     val recommendation: String
         get() = warnings.joinToString("；").ifBlank {
-            "系统、CPU 架构与内存页检查通过"
+            "系统版本和运行环境符合基本要求"
         }
 
     companion object {
@@ -91,12 +98,15 @@ internal class DeviceCompatibility(private val context: Context) {
             powerManager.isIgnoringBatteryOptimizations(context.packageName)
         }.getOrDefault(false)
         val hasArm64 = Build.SUPPORTED_64_BIT_ABIS.contains(DeviceCompatibilityReport.REQUIRED_ABI)
+        val is64Bit = android.os.Process.is64Bit()
         val warnings = buildList {
             if (Build.VERSION.SDK_INT < DeviceCompatibilityReport.MIN_SUPPORTED_SDK) {
                 add("系统低于 Android 8.0，当前游戏本体无法运行")
             }
             if (!hasArm64) {
                 add("系统没有 arm64 运行环境，无法加载游戏与汉化原生库")
+            } else if (!is64Bit) {
+                add("启动器当前以 32 位运行，无法加载 64 位游戏")
             }
             if (isAggressiveBackgroundRom() && !ignoresBatteryOptimizations) {
                 // 国产 ROM 经常在 Activity 切换到游戏或跨进程跳 microG 时拦截，这里明确提示用户放行。
@@ -116,7 +126,7 @@ internal class DeviceCompatibility(private val context: Context) {
             abiLabel = Build.SUPPORTED_ABIS.joinToString(","),
             hasRequiredAbi = hasArm64,
             pageSizeBytes = readPageSizeBytes(),
-            is64BitProcess = android.os.Process.is64Bit(),
+            is64BitProcess = is64Bit,
             isLowRamDevice = activityManager.isLowRamDevice,
             isIgnoringBatteryOptimizations = ignoresBatteryOptimizations,
             warnings = warnings

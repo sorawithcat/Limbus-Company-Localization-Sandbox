@@ -17,8 +17,8 @@ android {
         applicationId = "io.limbuspe.box"
         minSdk = 26
         targetSdk = 35
-        versionCode = 326
-        versionName = "1.2.3"
+        versionCode = 327
+        versionName = "1.2.4"
 
         ndk {
             abiFilters += "arm64-v8a"
