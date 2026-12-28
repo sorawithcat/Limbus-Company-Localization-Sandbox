@@ -17,8 +17,8 @@ android {
         applicationId = "io.limbuspe.box"
         minSdk = 26
         targetSdk = 35
-        versionCode = 327
-        versionName = "1.2.4"
+        versionCode = 328
+        versionName = "1.2.5"
 
         ndk {
             abiFilters += "arm64-v8a"
@@ -36,6 +36,11 @@ android {
                 storePassword = key.getProperty("storePassword")
                 keyAlias = key.getProperty("keyAlias")
                 keyPassword = key.getProperty("keyPassword")
+                if (name == "localRelease") {
+                    enableV1Signing = true
+                    enableV2Signing = true
+                    enableV3Signing = true
+                }
             }
         }
     }

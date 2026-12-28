@@ -104,6 +104,9 @@ internal class DebugLogExporter(private val context: Context) {
             zip.writeText("crash-logcat.txt", collectCrashLogcat())
             val exits = collectExitReasons()
             zip.writeText("process-exits.txt", exits.summary)
+            GameExitDiagnostics(context).lastReport()?.let {
+                zip.writeText("last-game-failure.txt", it.redactedAndBounded(MAX_SUMMARY_BYTES))
+            }
             exits.traces.forEachIndexed { index, trace ->
                 // ANR 是可读线程栈，native tombstone 才是 protobuf，不能统一按二进制命名。
                 zip.writeBytes("exit-trace-${index + 1}.${trace.extension}", trace.bytes)

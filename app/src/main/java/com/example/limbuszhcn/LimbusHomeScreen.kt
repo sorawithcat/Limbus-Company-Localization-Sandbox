@@ -134,6 +134,8 @@ internal fun LimbusPeScreenRedesign(
     autoCheckTranslationSourceEnabled: Boolean = false,
     onToggleAutoCheckTranslationSource: (Boolean) -> Unit = {},
     forceOpenGlEsEnabled: Boolean = false,
+    exitHint: GameExitHint? = null,
+    onDismissExitHint: () -> Unit = {},
     onToggleForceOpenGlEs: (Boolean) -> Unit = {},
     onOpenTranslationTab: () -> Unit = {},
     onCheckTranslationSourceUpdateClick: () -> Unit = {},
@@ -307,6 +309,12 @@ internal fun LimbusPeScreenRedesign(
             } else {
                 when (selectedTab) {
                     HostTab.Launch -> LaunchPage(
+                        exitHint = exitHint,
+                        onDismissExitHint = onDismissExitHint,
+                        onEnableGraphics = if (forceOpenGlEsEnabled) null else {
+                            { onToggleForceOpenGlEs(true) }
+                        },
+                        onExportDebugLogs = onExportDebugLogs,
                         containerStatus = containerStatus,
                         lastInstall = lastInstall,
                         cachedMeta = cachedMeta,
@@ -433,6 +441,10 @@ private fun TerminalBackArrowIcon(color: Color, modifier: Modifier = Modifier) {
 
 @Composable
 private fun LaunchPage(
+    exitHint: GameExitHint?,
+    onDismissExitHint: () -> Unit,
+    onEnableGraphics: (() -> Unit)?,
+    onExportDebugLogs: () -> Unit,
     containerStatus: ContainerStatus,
     lastInstall: PatchInstallSummary?,
     cachedMeta: CachedPatchMetadata?,
@@ -498,6 +510,26 @@ private fun LaunchPage(
             modifier = Modifier.widthIn(max = 360.dp).padding(top = 8.dp)
         )
         if (!loading) {
+            if (exitHint != null) {
+                val enableGraphics = onEnableGraphics.takeIf { exitHint.suggestGraphics }
+                Text(
+                    exitHint.message + when {
+                        enableGraphics != null -> "可以试试画面兼容模式。"
+                        exitHint.suggestGraphics -> "已开画面兼容模式，可以导出日志反馈。"
+                        else -> ""
+                    },
+                    modifier = Modifier.widthIn(max = 360.dp).padding(top = 16.dp),
+                    textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.secondary
+                )
+                Row {
+                    if (enableGraphics != null) {
+                        TextButton(onClick = enableGraphics, enabled = !busy) { Text("开启画面兼容模式") }
+                    } else {
+                        TextButton(onClick = onExportDebugLogs, enabled = !busy) { Text("导出日志") }
+                    }
+                    TextButton(onClick = onDismissExitHint) { Text("知道了") }
+                }
+            }
             space?.let { Text(it, Modifier.padding(top = 12.dp), textAlign = TextAlign.Center) }
             if (installationRequired && !compatibilityReport.isIgnoringBatteryOptimizations) {
                 TextButton(onClick = onRequestBatteryOptimization, enabled = !busy) {

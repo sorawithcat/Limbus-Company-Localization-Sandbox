@@ -62,6 +62,9 @@ import com.example.limbuszhcn.update.TranslationSource
 import com.example.limbuszhcn.update.TranslationSourceCheckState
 import com.example.limbuszhcn.update.TranslationSourceStore
 import com.example.limbuszhcn.update.TranslationSourceUpdatePolicy
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -236,6 +239,8 @@ class MainActivity : ComponentActivity() {
             var busy by LauncherTasks.busy
             var busyMessage by LauncherTasks.stageState
             var gameRunning by remember { mutableStateOf(false) }
+            var exitHint by rememberSaveable { mutableStateOf<GameExitHint?>(null) }
+            var resumeCount by remember { mutableStateOf(0) }
             var resourceCancellation by LauncherTasks.transfer
             var pendingDiagnosticArchive by remember { mutableStateOf<File?>(null) }
             var showPackSelectionDialog by remember { mutableStateOf(false) }
@@ -568,7 +573,22 @@ class MainActivity : ComponentActivity() {
                     }
                 }.start()
             }
-            onResumeGameStateRefresh = { if (!busy && !loading) refresh() }
+            onResumeGameStateRefresh = {
+                resumeCount++
+                if (!busy && !loading) refresh()
+            }
+            LaunchedEffect(resumeCount, loading, busy, gameRunning) {
+                if (gameRunning) exitHint = null
+                if (loading || busy || gameRunning || exitHint != null) return@LaunchedEffect
+                // 等系统写完退出原因，也让前台进程探活先完成。
+                delay(1200)
+                if (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return@LaunchedEffect
+                exitHint = withContext(Dispatchers.IO) {
+                    runCatching { GameExitDiagnostics(applicationContext).inspect() }
+                        .onFailure { PersistentDiagnosticLog.warn(TAG, "读取上次游戏退出记录失败", it) }
+                        .getOrNull()
+                }
+            }
             LaunchedEffect(LauncherTasks.revision) { refresh() }
             LaunchedEffect(resourceCancellation) {
                 if (resourceCancellation != null) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -809,7 +829,12 @@ class MainActivity : ComponentActivity() {
                 }
                 suppressPendingIconApplyOnNextStop = true
                 try {
+                    GameExitDiagnostics(applicationContext).recordLaunch(
+                        translationEnabled, selectedTranslationSource.displayName, fontState?.selected?.name,
+                        forceOpenGlEsEnabled
+                    )
                     launcher.start(createInstaller(), translationEnabled)
+                    runOnUiThread { exitHint = null }
                 } catch (error: Throwable) {
                     suppressPendingIconApplyOnNextStop = false
                     throw error
@@ -893,6 +918,8 @@ class MainActivity : ComponentActivity() {
 
             LimbusZhCNTheme {
                 LimbusPeScreenRedesign(
+                    exitHint = exitHint,
+                    onDismissExitHint = { exitHint = null },
                     installationRequired = installationRequired,
                     containerStatus = containerStatus,
                     lastInstall = lastInstall,
@@ -924,9 +951,11 @@ class MainActivity : ComponentActivity() {
                             GraphicsCompatPolicy.setForceOpenGlEsEnabled(applicationContext, enabled)
                         }.getOrElse { error ->
                             Log.w(TAG, "Failed to update force OpenGL ES flag", error)
-                            forceOpenGlEsEnabled
+                            message = "没能更改画面兼容模式，请重试。"
+                            return@LimbusPeScreenRedesign
                         }
                         forceOpenGlEsEnabled = updated
+                        if (updated && exitHint?.suggestGraphics == true) exitHint = null
                         preferences.edit()
                             .putBoolean(KEY_FORCE_OPENGL_ES, updated)
                             .apply()

@@ -10,11 +10,13 @@
 #include <arpa/inet.h>
 #include <atomic>
 #include <cctype>
+#include <deque>
 #include <dlfcn.h>
 #include <elf.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <set>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <pthread.h>
@@ -127,7 +129,29 @@ struct MaterialVisualStyle {
     bool has_underlay_color = false;
 };
 // 译文来源按 UTF-8 内容登记，避免游戏复制 IL2CPP String 后丢失仅依赖对象地址的字体标记。
-std::unordered_set<std::string> g_translated_managed_texts;
+std::set<std::string> g_translated_managed_texts;
+// 只淘汰旧的文本副本，存活对象的来源仍由下方弱句柄单独追踪。调用方持有 g_font_state_lock。
+void register_translation_text_locked(const std::string &text) {
+    constexpr size_t max_bytes = 12 * 1024 * 1024;
+    constexpr size_t max_entries = 65536;
+    static std::deque<std::set<std::string>::iterator> insertion_order;
+    static size_t bytes = 0;
+    if (text.empty() || text.size() > max_bytes) return;
+    const auto added = g_translated_managed_texts.insert(text);
+    if (!added.second) return;
+    insertion_order.push_back(added.first);
+    bytes += text.size();
+    if (bytes <= max_bytes && insertion_order.size() <= max_entries) return;
+    // 留出一批新文本的空间，避免战斗时每次插入都触发回收。
+    do {
+        const auto oldest = insertion_order.front();
+        bytes -= oldest->size();
+        g_translated_managed_texts.erase(oldest);
+        insertion_order.pop_front();
+    } while (insertion_order.size() > 1 &&
+             (bytes > max_bytes * 15 / 16 || insertion_order.size() > max_entries * 15 / 16));
+    LT_LOGI("Translation cache trimmed entries=%zu bytes=%zu", insertion_order.size(), bytes);
+}
 // 弱句柄只证明同一个存活的托管对象来自接管层；不靠文本内容猜测是否已经翻译。
 // 有界弱缓存只回收已死对象，GC 可正常回收字符串，地址复用也不会继承旧来源凭据。
 constexpr size_t kMaxTranslatedOrigins = 262144;
@@ -3241,11 +3265,13 @@ bool restore_ellipsis_truncated_translation(const std::string &text,
     bool found = false;
     std::string best_match;
     pthread_mutex_lock(&g_font_state_lock);
-    for (const std::string &entry : g_translated_managed_texts) {
+    const std::string prefix = text.substr(0, prefix_len);
+    for (auto it = g_translated_managed_texts.lower_bound(prefix);
+         it != g_translated_managed_texts.end(); ++it) {
+        const std::string &entry = *it;
+        if (entry.compare(0, prefix_len, prefix) != 0) break;
         if (entry == text) continue;
-        if (entry.size() > prefix_len &&
-            entry.find('\n') == std::string::npos &&
-            entry.compare(0, prefix_len, text, 0, prefix_len) == 0) {
+        if (entry.size() > prefix_len && entry.find('\n') == std::string::npos) {
             if (!allow_literal_ellipsis_prefix) {
                 // 若候选全文在截断点本身就是省略号（例如打字机推进到句中 "……" / "..."），
                 // 说明当前串是原句切片而不是被 UI 裁断后追加的省略号，禁止替换全文。
@@ -3349,7 +3375,7 @@ void *translate_managed_string(
         }
         remember_formatter_translation(repaired);
         pthread_mutex_lock(&g_font_state_lock);
-        g_translated_managed_texts.insert(repaired);
+        register_translation_text_locked(repaired);
         pthread_mutex_unlock(&g_font_state_lock);
         uint64_t hits = g_tag_repair_matches.fetch_add(1, std::memory_order_relaxed) + 1;
         if (hits == 1 || hits % 500 == 0) {
@@ -3541,7 +3567,7 @@ void *translate_managed_string(
         remember_formatter_translation(translated);
         pthread_mutex_lock(&g_font_state_lock);
         // 只登记接管层确实生成过的完整译文，不能按“含非 ASCII”泛化为中文主字体。
-        g_translated_managed_texts.insert(translated);
+        register_translation_text_locked(translated);
         pthread_mutex_unlock(&g_font_state_lock);
         uint64_t hits = g_acquisition_hits.fetch_add(1, std::memory_order_relaxed) + 1;
         if (hits == 1 || hits % 500 == 0) {
@@ -3576,7 +3602,7 @@ void register_battle_hint_translated_string(const std::string &translated) {
     if (translated.empty()) return;
     remember_formatter_translation(translated);
     pthread_mutex_lock(&g_font_state_lock);
-    g_translated_managed_texts.insert(translated);
+    register_translation_text_locked(translated);
     pthread_mutex_unlock(&g_font_state_lock);
 }
 
@@ -4073,7 +4099,7 @@ void translate_object_string_fields(
                         if (corrected != nullptr && remember_translation_owned_string(corrected)) {
                             replacement = corrected;
                             pthread_mutex_lock(&g_font_state_lock);
-                            g_translated_managed_texts.insert("\xE8\xB4\xAF\xE7\xA9\xBF");
+                            register_translation_text_locked("\xE8\xB4\xAF\xE7\xA9\xBF");
                             pthread_mutex_unlock(&g_font_state_lock);
                         }
                     }
@@ -4230,7 +4256,7 @@ void *translated_keyword_alias_for_key(void *key, bool object_array) {
     }
     remember_formatter_translation(match->second);
     pthread_mutex_lock(&g_font_state_lock);
-    g_translated_managed_texts.insert(match->second);
+    register_translation_text_locked(match->second);
     pthread_mutex_unlock(&g_font_state_lock);
     uint64_t hits = g_keyword_get_text_hits.fetch_add(
             1, std::memory_order_relaxed) + 1;
@@ -5810,6 +5836,7 @@ void translate_battle_hint_collection(
         char log_key[128] = {};
         snprintf(log_key, sizeof(log_key), "%s@%p:%d", table_name.c_str(), list_obj, items);
         pthread_mutex_lock(&g_battle_hint_sync_lock);
+        if (g_logged_battle_hint_syncs.size() >= 1024) g_logged_battle_hint_syncs.clear();
         should_log = g_logged_battle_hint_syncs.insert(log_key).second;
         pthread_mutex_unlock(&g_battle_hint_sync_lock);
     }
@@ -7587,7 +7614,7 @@ void *translate_lyrics_managed_string(void *managed_text) {
     remember_translation_owned_string(final_obj);
     if (contains_non_ascii_utf8(utf8_result)) {
         pthread_mutex_lock(&g_font_state_lock);
-        g_translated_managed_texts.insert(utf8_result);
+        register_translation_text_locked(utf8_result);
         pthread_mutex_unlock(&g_font_state_lock);
     }
     return final_obj;
@@ -10066,7 +10093,7 @@ void *apply_tmp_component_layout_markup(void *instance, void *managed_text) {
     if (replacement == nullptr) return managed_text;
     if (!remember_translation_owned_string(replacement)) return managed_text;
     pthread_mutex_lock(&g_font_state_lock);
-    g_translated_managed_texts.insert(formatted);
+    register_translation_text_locked(formatted);
     pthread_mutex_unlock(&g_font_state_lock);
     static std::atomic<uint64_t> layout_logs{0};
     uint64_t count = layout_logs.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -10176,8 +10203,8 @@ marker_split_fn g_original_marker_split = nullptr;
 
 void register_marker_outputs(const limbus_subtitle::Pair &pair, const char *stage) {
     pthread_mutex_lock(&g_font_state_lock);
-    g_translated_managed_texts.insert(pair.first);
-    g_translated_managed_texts.insert(pair.second);
+    register_translation_text_locked(pair.first);
+    register_translation_text_locked(pair.second);
     pthread_mutex_unlock(&g_font_state_lock);
     static std::atomic<uint64_t> hits{0};
     auto n = hits.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -10257,7 +10284,7 @@ void *translate_marker_fragment(void *instance, const std::string &source) {
     void *translated = new_managed_string(result);
     if (!translated || !remember_translation_owned_string(translated)) return nullptr;
     pthread_mutex_lock(&g_font_state_lock);
-    g_translated_managed_texts.insert(result);
+    register_translation_text_locked(result);
     pthread_mutex_unlock(&g_font_state_lock);
     static std::atomic<uint64_t> hits{0};
     if (hits.fetch_add(1, std::memory_order_relaxed) < 24)
@@ -10373,7 +10400,7 @@ void *expand_story_ruby(void *instance, void *original, const std::string &text,
     if (result == nullptr || !remember_translation_owned_string(result)) return original;
     if (layout.find("<voffset=") != std::string::npos) {
         pthread_mutex_lock(&g_font_state_lock);
-        g_translated_managed_texts.insert(layout);
+        register_translation_text_locked(layout);
         pthread_mutex_unlock(&g_font_state_lock);
         if (font != nullptr) preload_cjk_glyphs(font, strip_tmp_tags_for_glyph_preload(layout));
         static std::atomic<uint64_t> count{0};
@@ -10411,7 +10438,7 @@ void *prepare_tmp_text(void *instance, void *managed_text, bool &sync_ending_fon
         const std::string expanded = read_managed_string_value(managed_text);
         if (!expanded.empty()) {
             pthread_mutex_lock(&g_font_state_lock);
-            g_translated_managed_texts.insert(expanded);
+            register_translation_text_locked(expanded);
             pthread_mutex_unlock(&g_font_state_lock);
             prepare_ruby_component_chinese_font(instance, expanded, expanded);
         }
@@ -10517,7 +10544,7 @@ void *prepare_tmp_text(void *instance, void *managed_text, bool &sync_ending_fon
                     if (corrected != nullptr && remember_translation_owned_string(corrected)) {
                         replacement = corrected;
                         pthread_mutex_lock(&g_font_state_lock);
-                        g_translated_managed_texts.insert("翼");
+                        register_translation_text_locked("翼");
                         pthread_mutex_unlock(&g_font_state_lock);
                         std::string ancestry;
                         for (const std::string &name : ancestors) {
@@ -10540,7 +10567,7 @@ void *prepare_tmp_text(void *instance, void *managed_text, bool &sync_ending_fon
                     if (corrected != nullptr && remember_translation_owned_string(corrected)) {
                         replacement = corrected;
                         pthread_mutex_lock(&g_font_state_lock);
-                        g_translated_managed_texts.insert("支援");
+                        register_translation_text_locked("支援");
                         pthread_mutex_unlock(&g_font_state_lock);
                     }
                 }
@@ -10577,7 +10604,7 @@ void *prepare_tmp_text(void *instance, void *managed_text, bool &sync_ending_fon
                         if (corrected != nullptr && remember_translation_owned_string(corrected)) {
                             replacement = corrected;
                             pthread_mutex_lock(&g_font_state_lock);
-                            g_translated_managed_texts.insert("贯穿");
+                            register_translation_text_locked("贯穿");
                             pthread_mutex_unlock(&g_font_state_lock);
                             uint64_t fixes = g_wedge_outis_skill_fixes.fetch_add(
                                     1, std::memory_order_relaxed) + 1;
@@ -10754,7 +10781,7 @@ void *prepare_tmp_text(void *instance, void *managed_text, bool &sync_ending_fon
                     promoted_egogift = true;
                     if (!display_text.empty()) {
                         pthread_mutex_lock(&g_font_state_lock);
-                        g_translated_managed_texts.insert(display_text);
+                        register_translation_text_locked(display_text);
                         pthread_mutex_unlock(&g_font_state_lock);
                     }
                     request_tmp_rebuild(instance);

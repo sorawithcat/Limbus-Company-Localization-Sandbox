@@ -23,6 +23,7 @@ import java.io.FileWriter;
 public class LimbusGameSessionTracker {
     private static final String TAG = "LimbusSessionTracker";
     private static final String SESSION_FILE_NAME = "limbus_game_session.cfg";
+    private static final String LAST_GAME_FILE = "limbus_last_game.cfg";
 
     private static final LimbusGameSessionTracker sInstance = new LimbusGameSessionTracker();
 
@@ -96,9 +97,13 @@ public class LimbusGameSessionTracker {
             if (parent != null && !parent.exists()) {
                 parent.mkdirs();
             }
+            String session = pid + "\n" + vpid + "\n" + taskId + "\n" + System.currentTimeMillis() + "\n";
             try (FileWriter writer = new FileWriter(file, false)) {
-                writer.write(pid + "\n" + vpid + "\n" + taskId + "\n" + System.currentTimeMillis() + "\n");
-                writer.flush();
+                writer.write(session);
+            }
+            // 探活记录在进程退出后会删除。只保留最后一局的进程信息供启动器核对退出记录。
+            try (FileWriter writer = new FileWriter(new File(parent, LAST_GAME_FILE), false)) {
+                writer.write(session);
             }
             Log.i(TAG, "Recorded game session: pid=" + pid + " vpid=" + vpid + " taskId=" + taskId + " path=" + file.getAbsolutePath());
         } catch (Throwable error) {
@@ -107,7 +112,14 @@ public class LimbusGameSessionTracker {
     }
 
     public synchronized SessionInfo readSession(Context context) {
-        File file = getSessionFile(context);
+        return readSessionFile(getSessionFile(context));
+    }
+
+    public synchronized SessionInfo readLastGame(Context context) {
+        return readSessionFile(new File(getSessionFile(context).getParentFile(), LAST_GAME_FILE));
+    }
+
+    private SessionInfo readSessionFile(File file) {
         if (file == null || !file.exists()) {
             return null;
         }
