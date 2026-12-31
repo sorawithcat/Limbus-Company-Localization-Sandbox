@@ -165,7 +165,9 @@ class MethodProxies {
     }
 
     private static boolean isTrustedFirebaseAuthBrowserIntent(Intent intent) {
-        if (intent == null) {
+        Uri data = intent.getData();
+        if (data == null || !LimbusAuthenticationCompat.isTrustedFirebaseAuthBrowserUrl(
+                intent.getAction(), data.getScheme(), data.getHost(), data.getPath())) {
             return false;
         }
         String pkg = intent.getPackage();
@@ -173,18 +175,7 @@ class MethodProxies {
             return false;
         }
         ComponentName cmp = intent.getComponent();
-        if (cmp != null && VirtualCore.get().isAppInstalled(cmp.getPackageName())) {
-            return false;
-        }
-        Uri data = intent.getData();
-        if (data == null) {
-            return false;
-        }
-        return LimbusAuthenticationCompat.isTrustedFirebaseAuthBrowserUrl(
-                intent.getAction(),
-                data.getScheme(),
-                data.getHost(),
-                data.getPath());
+        return cmp == null || !VirtualCore.get().isAppInstalled(cmp.getPackageName());
     }
 
     private static String describeSanitizedUrlForLog(Intent intent) {
@@ -212,7 +203,7 @@ class MethodProxies {
             return "null";
         }
         return "action=" + intent.getAction()
-                + " data=" + intent.getDataString()
+                + " data=" + describeSanitizedUrlForLog(intent)
                 + " type=" + intent.getType()
                 + " pkg=" + intent.getPackage()
                 + " cmp=" + intent.getComponent()
@@ -715,8 +706,18 @@ class MethodProxies {
             String resolvedType = (String) args[intentIndex + 1];
             Intent intent = (Intent) args[intentIndex];
 
-            Log.e("lxf","startActivity app "+getAppPkg());
-            Log.e("lxf","startActivity intent "+ intent.toString());
+            // Firebase 可能指定浏览器包名。先把可信链接交给内置授权页，否则会被外部应用隔离拦下。
+            if (LIMBUS_PACKAGE.equals(getAppPkg()) && isTrustedFirebaseAuthBrowserIntent(intent)) {
+                Intent browser = new Intent(Intent.ACTION_VIEW, intent.getData());
+                browser.setClassName(getHostPkg(), "com.lody.virtual.client.stub.LimbusOAuthBrowserActivity");
+                browser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                args[intentIndex] = browser;
+                args[intentIndex + 1] = null;
+                MethodParameterUtils.replaceFirstAppPkg(args);
+                ContainerDiagnosticLog.info("LimbusVA", "Open OAuth browser host=" + intent.getData().getHost()
+                        + " packaged=" + (intent.getPackage() != null));
+                return method.invoke(who, args);
+            }
             String action = intent.getAction();
             if(Intent.ACTION_VIEW.equals(action)&&"*/*".equals(resolvedType)){
                 String suffix = MimeTypeMap.getFileExtensionFromUrl(intent.getDataString());
@@ -931,7 +932,6 @@ class MethodProxies {
             // chooser
             if (intent.getPackage() == null
                     && intent.getComponent() == null
-                    && !isTrustedFirebaseAuthBrowserIntent(intent)
                     && ChooserActivity.check(intent)) {
                 if (shouldIsolateHostActivitiesForLimbus()) {
                     Log.i("LimbusVA", "Block host chooser activity for Limbus: " + describeIntentForLog(intent));
@@ -956,8 +956,7 @@ class MethodProxies {
                 if (intent.getPackage() != null && isAppPkg(intent.getPackage())) {
                     return ActivityManagerCompat.START_INTENT_NOT_RESOLVED;
                 }
-                boolean trustedAuthBrowser = isTrustedFirebaseAuthBrowserIntent(intent);
-                if (shouldIsolateHostActivitiesForLimbus() && !trustedAuthBrowser) {
+                if (shouldIsolateHostActivitiesForLimbus()) {
                     if (Intent.ACTION_VIEW.equals(intent.getAction())) {
                         ContainerDiagnosticLog.warn(
                                 "LimbusVA",
@@ -971,22 +970,6 @@ class MethodProxies {
                                 + describeIntentForLog(intent));
                     }
                     return ActivityManagerCompat.START_INTENT_NOT_RESOLVED;
-                }
-                if (trustedAuthBrowser) {
-                    ContainerDiagnosticLog.info(
-                            "LimbusVA",
-                            "Route trusted Firebase Auth intent to built-in OAuth browser url="
-                                    + describeSanitizedUrlForLog(intent)
-                                    + " origPkg=" + intent.getPackage()
-                                    + " origCmp=" + intent.getComponent()
-                    );
-                    Intent oauthBrowserIntent = new Intent(Intent.ACTION_VIEW, intent.getData());
-                    oauthBrowserIntent.setClassName(
-                            getHostPkg(),
-                            "com.lody.virtual.client.stub.LimbusOAuthBrowserActivity");
-                    oauthBrowserIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    args[intentIndex] = oauthBrowserIntent;
-                    return method.invoke(who, args);
                 }
 
                 //xdja uac scheme
@@ -1016,12 +999,6 @@ class MethodProxies {
                     return ActivityManagerCompat.START_INTENT_NOT_RESOLVED;
                 }
 
-                if (trustedAuthBrowser && !getHostPkg().equals(resolveInfo.activityInfo.packageName)) {
-                    Log.i("LimbusVA", "Launch host browser for Limbus Firebase Auth pkg="
-                            + resolveInfo.activityInfo.packageName
-                            + " url=" + describeSanitizedUrlForLog(intent));
-                    return method.invoke(who, args);
-                }
                 if (shouldBlockHostActivityForLimbus(intent, resolveInfo.activityInfo)) {
                     Log.i("LimbusVA", "Block resolved host activity for Limbus: "
                             + resolveInfo.activityInfo.packageName + "/" + resolveInfo.activityInfo.name
@@ -1037,6 +1014,10 @@ class MethodProxies {
                     return ActivityManagerCompat.START_INTENT_NOT_RESOLVED;
                 }
                 return method.invoke(who, args);
+            }
+            if (LIMBUS_PACKAGE.equals(activityInfo.packageName)
+                    && LimbusAuthenticationCompat.isFirebaseAuthActivityClassName(activityInfo.name)) {
+                ContainerDiagnosticLog.info("LimbusVA", "Firebase authorization requested activity=" + activityInfo.name);
             }
             if (isLimbusCredentialsHiddenActivity(intent)) {
                 Log.i("LimbusVA", "Launch Limbus Credentials HiddenActivity through client-local stub");

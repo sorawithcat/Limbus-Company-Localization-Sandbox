@@ -579,6 +579,7 @@ internal fun ByteArray.redactedBinaryCopy(): ByteArray {
 internal fun String.redactedAndBounded(maxBytes: Int): String {
     if (maxBytes <= 0) return ""
     var value = this
+    value = AUTH_URL.replace(value, "<redacted-auth-url>")
     value = URL_CREDENTIAL.replace(value) { match -> "${match.groupValues[1]}<redacted>@" }
     value = CREDENTIAL_FIELD.replace(value) { match -> "${match.groupValues[1]}<redacted>" }
     value = FIREBASE_USER.replace(value) { match ->
@@ -602,9 +603,13 @@ internal fun String.redactedAndBounded(maxBytes: Int): String {
 }
 
 private const val TRUNCATION_NOTICE = "[truncated to recent data]\n"
+private val AUTH_URL = Regex(
+    """(?:https://(?:accounts\.google\.com|appleid\.apple\.com|[\w.-]+\.(?:firebaseapp\.com|web\.app)/__/auth)|(?:intent|genericidp|recaptcha)://firebase\.auth)[^\s"']*""",
+    RegexOption.IGNORE_CASE
+)
 private val URL_CREDENTIAL = Regex("(https?://)[^\\s/@:]+(?::[^\\s/@]*)?@", RegexOption.IGNORE_CASE)
 private val CREDENTIAL_FIELD = Regex(
-    "([\\\"']?(?:authorization|access[_-]?token|refresh[_-]?token|token|api[_-]?key|secret|password)[\\\"']?\\s*[:=]\\s*)(?:bearer\\s+)?(?:\\\"[^\\\"]*\\\"|'[^']*'|[^\\s,;&]+)",
+    "([\\\"']?(?:authorization|access[_-]?token|refresh[_-]?token|token|api[_-]?key|secret|password|(?:merge|transfer|link)[ _-]?code|继承码)[\\\"']?\\s*[:=：]\\s*)(?:bearer\\s+)?(?:\\\"[^\\\"]*\\\"|'[^']*'|[^\\s,;&]+)",
     RegexOption.IGNORE_CASE
 )
 private val JWT_VALUE = Regex("(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{16,}\\.[A-Za-z0-9_-]{16,}\\.[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])")
@@ -613,6 +618,7 @@ private val FIREBASE_USER = Regex("(about\\s+user\\s*\\(\\s*)[^)\\r\\n]+(\\s*\\)
 private val PRINTABLE_ASCII_RANGE = 0x20..0x7e
 private const val REDACTED_BINARY_BYTE: Byte = 0x2a
 private val BINARY_SENSITIVE_PATTERNS = listOf(
+    AUTH_URL,
     URL_CREDENTIAL,
     CREDENTIAL_FIELD,
     FIREBASE_USER,

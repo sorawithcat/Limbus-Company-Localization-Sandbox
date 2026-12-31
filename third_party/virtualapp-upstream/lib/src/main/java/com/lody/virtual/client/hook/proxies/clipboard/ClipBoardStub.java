@@ -93,9 +93,7 @@ public class ClipBoardStub extends BinderInvocationProxy {
             VAppPermissionManager vAppPermissionManager = VAppPermissionManager.get();
             switch (getMethodName()) {
                 case "getPrimaryClip":
-                    ClipData data = vAppPermissionManager.getClipData();
-                    VLog.e(TAG, getMethodName() + " ClipData: " + (data == null ? "cache ClipData is null" : data.toString()));
-                    return data;
+                    return vAppPermissionManager.getClipData();
                 case "setPrimaryClip":
                     for (Object arg : args) {
                         if (arg == null) {
@@ -111,7 +109,6 @@ public class ClipBoardStub extends BinderInvocationProxy {
                                 VLog.e(TAG, getMethodName() + " clip data is null do not cache");
                                 continue;
                             }
-                            VLog.e(TAG, getMethodName() + " cache ClipData: " + clipData.toString());
                             vAppPermissionManager.cacheClipData(clipData);
                         }
                     }

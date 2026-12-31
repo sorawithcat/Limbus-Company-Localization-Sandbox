@@ -166,7 +166,7 @@ public abstract class ShadowActivity extends Activity {
                 + " component=" + intent.getComponent()
                 + " package=" + intent.getPackage()
                 + " flags=0x" + Integer.toHexString(intent.getFlags())
-                + " data=" + intent.getData()
+                + " scheme=" + intent.getScheme()
                 + " type=" + intent.getType()
                 + " categories=" + intent.getCategories()
                 + " extras=" + (extras == null ? null : extras.keySet());

@@ -41,6 +41,7 @@ import com.lody.virtual.client.interfaces.IInjector;
 import com.lody.virtual.helper.compat.ActivityManagerCompat;
 import com.lody.virtual.helper.compat.BundleCompat;
 import com.lody.virtual.helper.compat.LimbusAuthenticationCompat;
+import com.lody.virtual.helper.utils.ContainerDiagnosticLog;
 import com.lody.virtual.os.VUserHandle;
 import com.lody.virtual.remote.ClientConfig;
 import com.lody.virtual.remote.StubActivityRecord;
@@ -358,129 +359,78 @@ public final class AppInstrumentation extends InstrumentationDelegate implements
         }
     }
 
-    /**
-     * 为容器内 microG 登录页安装 WebView 可见性兜底。
-     *
-     * <p>microG 默认先隐藏登录 WebView，等待 Google 页面通过 {@code mm.showView()} 显示内容。
-     * 某些国产 WebView 在 VirtualApp 进程中会完成主文档加载，却不执行该桥接回调，界面因而永久停留在
-     * “正在建立连接”。这里等待五秒；只有 WebView 仍不可见时才显示它，不干扰正常的登录流程。
-     * 同时仅记录页面路径、加载状态和桥接对象是否存在，不采集账号、Cookie 或页面正文。</p>
-     *
-     * @param activity 已完成 {@code onCreate()} 的目标 Activity
-     */
     private void exposeMicrogLoginWebViewIfBridgeStalls(Activity activity) {
         if (activity == null
                 || !GMS_PACKAGE.equals(VClient.get().getCurrentPackage())
                 || !MICROG_LOGIN_ACTIVITY.equals(activity.getClass().getName())) {
             return;
         }
+        monitorMicrogLoginNavigation(activity, null, 180);
+    }
 
-        View content = activity.findViewById(android.R.id.content);
-        WebView loginWebView = findDescendantWebView(content);
-        if (loginWebView == null) {
-            Log.w("LimbusVA", "Unable to find microG login WebView");
+    // 部分机型直到用户确认登录才创建或替换 WebView。空白页必须保持隐藏，否则会挡住确认按钮。
+    private void monitorMicrogLoginNavigation(Activity activity, WebView prepared, int remainingChecks) {
+        if (activity.isFinishing() || activity.isDestroyed()) {
             return;
         }
+        View decor = activity.getWindow().getDecorView();
+        WebView current = findDescendantWebView(activity.findViewById(android.R.id.content));
+        boolean navigating = current != null && isGoogleLoginPage(current);
+        if (current != null && current != prepared && !navigating) {
+            prepareMicrogNetwork(current.getSettings());
+        }
+        if (navigating && current.isAttachedToWindow()) {
+            decor.postDelayed(() -> {
+                if (activity.isFinishing() || activity.isDestroyed()) {
+                    return;
+                }
+                if (current.isAttachedToWindow() && isGoogleLoginPage(current)) {
+                    recoverMicrogLoginWebViewIfNeeded(current);
+                } else if (remainingChecks > 0) {
+                    monitorMicrogLoginNavigation(activity, current, remainingChecks - 1);
+                }
+            }, 3000L);
+        } else if (remainingChecks > 0) {
+            decor.postDelayed(() -> monitorMicrogLoginNavigation(activity, current, remainingChecks - 1), 1000L);
+        } else {
+            ContainerDiagnosticLog.warn("LimbusVA", "Google login navigation timeout webView=" + (current != null));
+        }
+    }
 
-        WebSettings settings = loginWebView.getSettings();
-        int originalCacheMode = settings.getCacheMode();
-        boolean originallyBlockingNetwork = settings.getBlockNetworkLoads();
-        // 部分国产 WebView 会把虚拟进程误判为离线页面并退化为仅缓存模式，首次请求因此直接报 ERR_CACHE_MISS。
+    private boolean isGoogleLoginPage(WebView view) {
+        String url = view.getUrl();
+        return url != null && url.startsWith("https://accounts.google.com/");
+    }
+
+    private void prepareMicrogNetwork(WebSettings settings) {
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        try {
-            settings.setBlockNetworkLoads(false);
-        } catch (SecurityException error) {
-            // 宿主正常声明了 INTERNET 权限；若厂商 WebView 仍拒绝解除限制，保留日志用于后续诊断。
-            Log.w("LimbusVA", "Unable to enable network loads for microG login WebView", error);
+        if (settings.getBlockNetworkLoads()) {
+            try {
+                settings.setBlockNetworkLoads(false);
+            } catch (SecurityException error) {
+                ContainerDiagnosticLog.warn("LimbusVA", "Google login WebView network unavailable");
+            }
         }
-        Log.i("LimbusVA", "Prepared microG login WebView network settings oldCacheMode="
-                + originalCacheMode + " oldBlockNetworkLoads=" + originallyBlockingNetwork
-                + " newCacheMode=" + settings.getCacheMode()
-                + " newBlockNetworkLoads=" + settings.getBlockNetworkLoads());
-
-        // 调试开关只作用于宿主的 debug 构建，便于在仍失败时读取 WebView 网络错误。
-        WebView.setWebContentsDebuggingEnabled(true);
-        monitorMicrogLoginNavigation(loginWebView, settings, 180);
     }
 
-    /**
-     * 等待用户确认登录并由 microG 真正发起 Google 页面导航。
-     *
-     * <p>确认页创建 WebView 时 URL 仍为空，WebView 也应保持隐藏。如果此时提前显示透明 WebView，
-     * 它会覆盖底部“登录”按钮并吞掉触摸。这里最多轮询三分钟；只有检测到 Google 登录 URL 后，
-     * 才等待页面正常桥接并执行错误恢复。</p>
-     *
-     * @param loginWebView microG 登录 WebView
-     * @param settings 登录 WebView 的设置对象
-     * @param remainingChecks 剩余的一秒轮询次数
-     */
-    private void monitorMicrogLoginNavigation(
-            WebView loginWebView,
-            WebSettings settings,
-            int remainingChecks) {
-        loginWebView.postDelayed(() -> {
-            if (!loginWebView.isAttachedToWindow() || remainingChecks <= 0) {
-                return;
+    private void recoverMicrogLoginWebViewIfNeeded(WebView view) {
+        WebSettings settings = view.getSettings();
+        boolean offline = settings.getCacheMode() == WebSettings.LOAD_CACHE_ONLY || settings.getBlockNetworkLoads();
+        if (offline) {
+            prepareMicrogNetwork(settings);
+        }
+        boolean hidden = view.getVisibility() != View.VISIBLE;
+        if (hidden) {
+            view.setBackgroundColor(Color.WHITE);
+            view.setVisibility(View.VISIBLE);
+            view.requestLayout();
+            view.invalidate();
+            // 页面加载慢时只恢复显示，避免重新请求正在进行的授权。
+            if (offline && !settings.getBlockNetworkLoads()) {
+                view.reload();
             }
-            String currentUrl = loginWebView.getUrl();
-            if (currentUrl == null || currentUrl.isEmpty() || "about:blank".equals(currentUrl)) {
-                monitorMicrogLoginNavigation(loginWebView, settings, remainingChecks - 1);
-                return;
-            }
-
-            Log.i("LimbusVA", "Observed microG Google login navigation; scheduling bridge check url=" + currentUrl);
-            // 不再在发现 URL 的瞬间抢先强行设为 VISIBLE，避免透明 WebView 提前覆盖确认页或吞掉点击；
-            // 先给 microG 原生 mm.showView() 桥接 3 秒时间，仅在桥接确实停滞时才兜底显露。
-            loginWebView.postDelayed(
-                    () -> recoverMicrogLoginWebViewIfNeeded(loginWebView, settings),
-                    3000L);
-        }, 1000L);
-    }
-
-    /**
-     * 在 Google 页面开始导航后检查桥接状态，并恢复被错误设置为仅缓存的 WebView。
-     *
-     * @param loginWebView 已开始加载 Google URL 的 WebView
-     * @param settings 登录 WebView 的设置对象
-     */
-    private void recoverMicrogLoginWebViewIfNeeded(WebView loginWebView, WebSettings settings) {
-        if (!loginWebView.isAttachedToWindow()) {
-            return;
         }
-        boolean bridgeStalled = loginWebView.getVisibility() != View.VISIBLE;
-        if (bridgeStalled) {
-            Log.w("LimbusVA", "microG login bridge did not reveal WebView; applying visibility fallback");
-            // microG createWebView 默认设透明底(0)，强行显露前补白底避免网络慢或渲染异常时显黑。
-            loginWebView.setBackgroundColor(Color.WHITE);
-            loginWebView.setVisibility(View.VISIBLE);
-        }
-        int delayedCacheMode = settings.getCacheMode();
-        boolean delayedBlockNetworkLoads = settings.getBlockNetworkLoads();
-        // 首次设置后厂商 WebView 仍可能在导航阶段恢复仅缓存标志；此处改用显式不读缓存模式。
-        settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
-        try {
-            settings.setBlockNetworkLoads(false);
-        } catch (SecurityException error) {
-            Log.w("LimbusVA", "Unable to restore delayed microG WebView network loads", error);
-        }
-        Log.i("LimbusVA", "Rechecked microG login WebView network settings delayedCacheMode="
-                + delayedCacheMode + " delayedBlockNetworkLoads=" + delayedBlockNetworkLoads
-                + " forcedCacheMode=" + settings.getCacheMode()
-                + " forcedBlockNetworkLoads=" + settings.getBlockNetworkLoads());
-
-        String currentUrl = loginWebView.getUrl();
-        if (bridgeStalled && currentUrl != null
-                && currentUrl.startsWith("https://accounts.google.com/")) {
-            // ERR_CACHE_MISS 发生时原始导航从未进入网络栈，重新 loadUrl 才能应用新的加载策略。
-            Log.i("LimbusVA", "Retrying microG login URL with cache bypass");
-            loginWebView.loadUrl(currentUrl);
-        }
-        loginWebView.evaluateJavascript(
-                "(function(){return JSON.stringify({readyState:document.readyState,"
-                        + "path:location.pathname,hash:location.hash,"
-                        + "hasBridge:typeof window.mm!=='undefined',"
-                        + "bodyChildren:document.body?document.body.childElementCount:-1});})()",
-                value -> Log.i("LimbusVA", "microG login WebView state=" + value));
+        ContainerDiagnosticLog.info("LimbusVA", "Google login WebView hidden=" + hidden + " offline=" + offline);
     }
 
     /**

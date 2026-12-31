@@ -843,7 +843,7 @@ import static android.content.pm.ActivityInfo.LAUNCH_SINGLE_TOP;
                 + " component=" + intent.getComponent()
                 + " package=" + intent.getPackage()
                 + " flags=0x" + Integer.toHexString(intent.getFlags())
-                + " data=" + intent.getData()
+                + " scheme=" + intent.getScheme()
                 + " type=" + intent.getType()
                 + " categories=" + intent.getCategories()
                 + " extras=" + (extras == null ? null : extras.keySet());

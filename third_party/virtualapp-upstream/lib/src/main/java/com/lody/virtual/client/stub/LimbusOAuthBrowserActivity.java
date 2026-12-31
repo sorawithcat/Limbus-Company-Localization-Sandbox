@@ -26,6 +26,7 @@ import android.net.http.SslError;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import com.lody.virtual.client.ipc.VActivityManager;
 import com.lody.virtual.helper.compat.LimbusAuthenticationCompat;
@@ -96,7 +97,7 @@ public final class LimbusOAuthBrowserActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView titleView = new TextView(this);
-        titleView.setText("Apple / 网页账号授权");
+        titleView.setText("账号授权");
         titleView.setTextColor(Color.WHITE);
         titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
         titleView.setGravity(Gravity.CENTER);
@@ -112,6 +113,7 @@ public final class LimbusOAuthBrowserActivity extends Activity {
         reloadBtn.setPadding(dp(12), dp(8), dp(8), dp(8));
         reloadBtn.setOnClickListener(v -> {
             if (webView != null) {
+                titleView.setText("账号授权");
                 webView.reload();
             }
         });
@@ -200,9 +202,9 @@ public final class LimbusOAuthBrowserActivity extends Activity {
                             TAG,
                             "LimbusOAuthBrowserActivity mainFrame error code="
                                     + (error == null ? -1 : error.getErrorCode())
-                                    + " desc=" + (error == null ? null : error.getDescription())
                                     + " url=" + (failingUri == null ? null : sanitizeUrlForLog(failingUri.toString()))
                     );
+                    titleView.setText("网页没打开，点刷新重试");
                 }
             }
 
@@ -215,6 +217,9 @@ public final class LimbusOAuthBrowserActivity extends Activity {
                                 + " url=" + (error == null ? null : sanitizeUrlForLog(error.getUrl()))
                 );
                 super.onReceivedSslError(view, handler, error);
+                if (error != null && error.getUrl() != null && error.getUrl().equals(view.getUrl())) {
+                    titleView.setText("安全连接失败，请检查网络");
+                }
             }
         });
 
@@ -261,7 +266,6 @@ public final class LimbusOAuthBrowserActivity extends Activity {
             Log.w(TAG, "LimbusOAuthBrowserActivity rejected invalid callback target");
             return;
         }
-        redirectForwarded = true;
         Intent virtualIntent = new Intent(Intent.ACTION_VIEW, callbackUri);
         virtualIntent.addCategory(Intent.CATEGORY_DEFAULT);
         virtualIntent.addCategory(Intent.CATEGORY_BROWSABLE);
@@ -298,24 +302,37 @@ public final class LimbusOAuthBrowserActivity extends Activity {
                         }
                     }
                 }
-            } catch (Throwable error) {
-                Log.w(TAG, "LimbusOAuthBrowserActivity failed to parse intent:// extras", error);
+            } catch (java.net.URISyntaxException | RuntimeException error) {
+                ContainerDiagnosticLog.warn(TAG, "Invalid OAuth callback intent");
+                showCallbackFailure();
+                return;
             }
         }
 
         int result = VActivityManager.get().startActivity(virtualIntent, LIMBUS_USER_ID);
+        if (result < 0) {
+            ContainerDiagnosticLog.warn(TAG, "OAuth callback launch failed result=" + result);
+            showCallbackFailure();
+            return;
+        }
+        redirectForwarded = true;
         ContainerDiagnosticLog.info(
                 TAG,
                 "LimbusOAuthBrowserActivity forwarded callback scheme="
                         + callbackUri.getScheme() + " target=" + targetActivity
                         + " extraKeys=" + copiedKeys + " result=" + result
         );
-        // 延后 150ms 关闭授权页，确保跨进程 scheduleNewIntent 严格在目标页 onResume 之前送达。
+        // 给游戏进程留出接收回调的时间。
         if (webView != null) {
             webView.postDelayed(this::finish, 150L);
         } else {
             finish();
         }
+    }
+
+    private void showCallbackFailure() {
+        Toast.makeText(this, "授权结果没传回游戏，请返回游戏重试", Toast.LENGTH_LONG).show();
+        finish();
     }
 
     private static String sanitizeUrlForLog(String rawUrl) {
